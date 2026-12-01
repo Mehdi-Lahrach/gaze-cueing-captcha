@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Letter stream</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #8e8e8e; color: #111; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #q { min-height: 86px; margin-top: 12px; text-align: center; font-size: 20px; color: #111; }
+  #hud { font-size: 15px; color: #333; min-height: 22px; margin-top: 4px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; }
+  .got { color: #0b3fa8; font-weight: 700; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+  #dbg { position: fixed; left: 8px; bottom: 8px; font: 12px ui-monospace, Consolas, monospace; color: #600; white-space: pre; display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="stim"></canvas><div id="q"></div><div id="hud"></div></div>
+<div id="dbg"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   ATTENTIONAL BLINK
+   After Raymond, Shapiro & Arnell (1992), JEP: Human Perception and Performance, as replicated and described in
+   detail by Grassi, Crotti, Giofre, Boedker & Toffalini (2021), Behavior Research Methods (preregistered, two labs),
+   https://doi.org/10.3758/s13428-020-01457-6
+
+   A stream of black capital letters flashes at the centre of a grey screen, about ten per second. One letter is
+   WHITE (the target). On some trials a black X (the probe) appears a few letters later. After the stream the
+   participant types the white letter and then says whether there was an X. When the X comes two or three letters
+   after the white one, people who identified the white letter often miss it; when it comes eight letters later they
+   see it. That dip is the attentional blink.
+   Their result (replication, N = 98): X detected on 33% of trials at lag 2 and 70% at lag 8, against 75% at lag 2
+   when the white letter could be ignored.
+
+   Copied: black letters on grey, one white target; each letter shown for one screen frame (about 16.7 ms at 60 Hz)
+   followed by a blank, one letter every 100 ms; 26 letters per stream; 7 to 15 letters before the target; the probe
+   is a black X at lag 1 to 8 (or the white letter itself at lag 0); fixation star for 200 ms then 83 ms blank;
+   the participant reports the target, then the probe; no time pressure.
+
+   Not from the papers: the short default (lags 2 and 8 only, 8 trials each plus 6 without an X; the papers used nine
+   lags, 180 trials, and a second "ignore the white letter" block); answers typed by the participant (an experimenter
+   typed them in the lab); the Y and N keys, the wording, practice with feedback, the keyboard check, 30 s answer
+   limit; letter size chosen for a laptop at arm's length (the lab used a chin rest at 35 cm).
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'short',                // 'short' = lags 2 and 8 | 'paper' = lags 0 to 8, 10 present per lag, 90 absent
+  lags: [2, 8],
+  reps: 8,                        // probe-present trials per lag
+  absent: 6,                      // trials without a probe
+  task: 'dual',                   // 'dual' = report the white letter and the X | 'control' = report the X only
+  practice: 4,
+  soaMs: 100, letterMs: 16.7, streamLen: 26, preMin: 7, preMax: 15,
+  fixMs: 200, fixBlankMs: 83, answerMs: 30000, itiMs: 500,
+  debug: false, showSummary: false,
+  dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false,
+};
+const PRESETS = { short: {}, paper: { lags: [0, 1, 2, 3, 4, 5, 6, 7, 8], reps: 10, absent: 90, practice: 6 } };
+const url = new URLSearchParams(location.search);
+const presetName = PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset;
+const cfg = Object.assign({}, DEFAULTS, PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').map(Number).filter(x => !isNaN(x));
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = a => a[Math.floor(Math.random() * a.length)];
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- display: one letter at a time on a canvas, so the page's element tree never contains the stream ---------------- */
+const BW = 360, BH = 220, GREY = '#8e8e8e';
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let DPR = 1;
+function sizeCanvas() { DPR = window.devicePixelRatio || 1; canvas.style.width = BW + 'px'; canvas.style.height = BH + 'px'; canvas.width = Math.round(BW * DPR); canvas.height = Math.round(BH * DPR); }
+function show(ch, col) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = GREY; ctx.fillRect(0, 0, BW, BH);
+  if (!ch) return;
+  ctx.fillStyle = col; ctx.font = 'bold 44px Arial, Helvetica, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(ch, BW / 2, BH / 2 + 2);
+}
+if (url.get('frame')) { sizeCanvas(); show(url.get('ch') || 'K', url.get('white') === '1' ? '#ffffff' : '#000000'); return; }
+
+/* ---------------- keyboard: an invisible text field keeps the focus, so shortcut extensions let letter keys through ---------------- */
+const kbd = $('#kbd');
+let wantKeys = false, waiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let streamKeys = 0, streaming = false;
+const letterOf = e => { const c = e.code || ''; if (/^Key[A-Z]$/.test(c)) return c.slice(3); const k = (e.key || '').toUpperCase(); return /^[A-Z]$/.test(k) ? k : null; };
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key) || e.repeat) return;
+  const L = letterOf(e);
+  if (cfg.debug) { const d = $('#dbg'); d.style.display = 'block'; d.textContent = `last key: ${L || e.key} | ${streaming ? 'stream running (ignored)' : waiter ? 'answer expected' : 'nothing expected'}`; }
+  if (streaming) { if (L) streamKeys++; return; }
+  if (waiter && L && waiter.accept(L)) { const w = waiter; waiter = null; e.preventDefault(); w.resolve({ letter: L, t: performance.now(), trusted: e.isTrusted === true }); }
+});
+function waitLetter(accept, ms) {            // resolves with the key, or null after ms
+  return new Promise(resolve => { const timer = setTimeout(() => { if (waiter) { waiter = null; resolve(null); } }, ms);
+    waiter = { accept, resolve: v => { clearTimeout(timer); resolve(v); } }; });
+}
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const name of ['Y', 'N']) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML =
+      `<b>This page is not receiving the ${name} key.</b><br>1. Click once on this page and press ${name} again.<br>2. If that does not help, a browser extension is capturing the key. Open this page in a private (incognito) window, or switch that extension off for this page, and start again.`; }, 6000);
+    await waitLetter(L => L === name, 600000);
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b class="got">${name} received.</b></p>`; await sleep(450);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---------------- trials ---------------- */
+const ALPHA = 'ABCDEFGHIJKLMNOPQRSTUVWYZ'.split('');           // no X: the X is the probe
+function makeStream(lag) {                    // lag null = no probe
+  const tpos = cfg.preMin + Math.floor(Math.random() * (cfg.preMax - cfg.preMin + 1));   // index of the white letter (7..15 letters before it)
+  const letters = []; let prev = '';
+  for (let i = 0; i < cfg.streamLen; i++) { let c; do { c = pick(ALPHA); } while (c === prev); letters.push(c); prev = c; }
+  let target = letters[tpos];
+  if (lag !== null) { letters[tpos + lag] = 'X'; if (lag === 0) target = 'X'; }
+  return { letters, tpos, target, lag, probe: lag !== null };
+}
+function makeSession() {
+  const mk = lag => makeStream(lag);
+  const test = shuffle([...cfg.lags.flatMap(l => Array.from({ length: cfg.reps }, () => mk(l))), ...Array.from({ length: cfg.absent }, () => mk(null))]);
+  const lo = cfg.lags[0], hi = cfg.lags[cfg.lags.length - 1];
+  const practice = shuffle(Array.from({ length: cfg.practice }, (_, i) => mk([hi, null, lo, hi, null, lo][i % 6])));
+  let i = 0;
+  practice.forEach((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  test.forEach((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  return { practice, test };
+}
+
+const data = [];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); $('#q').innerHTML = ''; $('#hud').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  hiddenFlag = document.hidden; blurFlag = false; streamKeys = 0;
+  show('*', '#000'); await sleep(cfg.fixMs); show(null); await sleep(cfg.fixBlankMs);
+  // the stream: one letter per soaMs, on screen for one frame
+  streaming = true;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, shown = -1, drawn = 0, targetDrawn = false, probeDrawn = false, onScreen = false; const onsets = [];
+  const total = cfg.streamLen * cfg.soaMs;
+  while (ts - t0 < total) {
+    const t = ts - t0, idx = Math.floor((t + FRAME / 2) / cfg.soaMs), within = t - idx * cfg.soaMs;
+    if (idx < cfg.streamLen && within < cfg.letterMs - FRAME / 2 + 0.01) {      // inside this letter's time slot (one frame at 60 Hz, more frames on faster screens)
+      if (idx !== shown) {
+        show(tr.letters[idx], idx === tr.tpos ? '#ffffff' : '#000000'); shown = idx; drawn++; onScreen = true; onsets.push(t);
+        if (idx === tr.tpos) targetDrawn = true; if (tr.probe && idx === tr.tpos + tr.lag) probeDrawn = true;
+      }
+    } else if (onScreen) { show(null); onScreen = false; }
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  show(null); streaming = false;
+  const gaps = onsets.slice(1).map((v, i) => v - onsets[i]);
+  await sleep(300);
+  // answers, without time pressure
+  let r1 = null, r2 = null; const tq1 = performance.now();
+  if (cfg.task === 'dual') {
+    $('#q').innerHTML = `Which letter was <b>white</b>? Type it.`;
+    r1 = await waitLetter(() => true, cfg.answerMs);
+    $('#q').innerHTML = r1 ? `White letter: <span class="got">${r1.letter}</span>` : `White letter: no answer`; await sleep(250);
+  }
+  const tq2 = performance.now();
+  $('#q').innerHTML = ($('#q').innerHTML ? $('#q').innerHTML + '<br>' : '') + `Was there an <b>X</b> in the stream? <span class="key">Y</span> = yes &nbsp; <span class="key">N</span> = no`;
+  r2 = await waitLetter(L => L === 'Y' || L === 'N', cfg.answerMs);
+  const said = r2 ? (r2.letter === 'Y' ? 'yes' : 'no') : null;
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, trial: tr.trial, index: tr.index, task: cfg.task,
+    target_letter: tr.target, target_position: tr.tpos + 1, probe_present: tr.probe, lag: tr.lag,
+    t1_response: r1 ? r1.letter : null, t1_correct: cfg.task === 'dual' ? (r1 ? r1.letter === tr.target : false) : null,
+    probe_response: said, probe_correct: r2 ? (said === 'yes') === tr.probe : false,
+    hit: tr.probe ? (said === 'yes') : null, false_alarm: tr.probe ? null : (said === 'yes'),
+    t1_rt_ms: r1 ? Math.round(r1.t - tq1) : null, probe_rt_ms: r2 ? Math.round(r2.t - tq2) : null,
+    key_trusted: (r1 || r2) ? ((!r1 || r1.trusted) && (!r2 || r2.trusted)) : null, keys_during_stream: streamKeys,
+    letters_drawn: drawn, target_drawn: targetDrawn, probe_drawn: tr.probe ? probeDrawn : null,
+    soa_ms_mean: gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length * 10) / 10 : null, soa_ms_max: gaps.length ? Math.round(Math.max(...gaps) * 10) / 10 : null,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('blink_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (tr.phase === 'practice') {            // feedback in practice only
+    $('#q').innerHTML = `${cfg.task === 'dual' ? `The white letter was <b>${tr.target}</b>. ` : ''}${tr.probe ? 'There <b>was</b> an X.' : 'There was <b>no</b> X.'}`; await sleep(1800);
+  } else await sleep(200);
+  $('#q').innerHTML = ''; $('#hud').textContent = ''; await sleep(cfg.itiMs);
+}
+
+/* ---------------- session, summary, saving ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'attentional-blink', start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, key_check: null } };
+function summary() {
+  const test = data.filter(d => d.phase === 'test'), pct = a => a.length ? 100 * a.filter(Boolean).length / a.length : null;
+  const by = cfg.lags.map(l => { const a = test.filter(d => d.lag === l), b = a.filter(d => d.t1_correct !== false);
+    return { lag: l, n: a.length, hit_pct: pct(a.map(d => d.hit)), n_t1_correct: b.length, hit_pct_given_t1: pct(b.map(d => d.hit)) }; });
+  const absent = test.filter(d => !d.probe_present), lo = by[0], hi = by[by.length - 1];
+  return { nTrials: test.length, accuracy: null, t1_accuracy_pct: cfg.task === 'dual' ? pct(test.map(d => d.t1_correct)) : null, by_lag: by,
+    false_alarm_pct: pct(absent.map(d => d.false_alarm)), blink_effect_points: (lo.hit_pct === null || hi.hit_pct === null) ? null : hi.hit_pct - lo.hit_pct,
+    no_answer: test.filter(d => d.probe_response === null).length, untrustedPresses: data.filter(d => d.key_trusted === false).length,
+    worst_soa_ms: Math.max(...data.map(d => d.soa_ms_max || 0)), letters_missing: data.reduce((s, d) => s + (cfg.streamLen - d.letters_drawn), 0) };
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+async function main() {
+  sizeCanvas(); show(null);
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  const { practice, test } = makeSession(), dual = cfg.task === 'dual';
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 7 + 40) / 60));
+  await showText(`<h1>Letter stream</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keyboard.</p><p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  await showText(`<h1>Instructions</h1>
+    <p>A star appears in the centre of the screen. Then a stream of <b>black letters</b> flashes by very quickly, one after another, in the same place. Keep your eyes on that spot.</p>
+    ${dual ? '<p><b>One letter in the stream is WHITE.</b> Try to see which letter it is.</p>' : '<p>One letter in the stream is white. You can ignore it.</p>'}
+    <p>On some streams there is also a <b>black X</b> somewhere ${dual ? 'after the white letter' : 'in the stream'}. On other streams there is no X.</p>
+    <p>After each stream you answer ${dual ? 'two questions' : 'one question'}, with no hurry:</p>
+    ${dual ? '<p>1. <b>Which letter was white?</b> Type it on the keyboard. Guess if you are not sure.</p>' : ''}
+    <p>${dual ? '2. ' : ''}<b>Was there an X?</b> Press <span class="key">Y</span> for yes or <span class="key">N</span> for no.</p>
+    <p>It is fast, and nobody sees everything. Just do your best.</p>`);
+  session.env.key_check = await keyCheck();
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice streams. After each one you are told what was really there.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real streams start now: ${test.length} of them. You will no longer be told what was there.</p>`, 'Start');
+  }
+  for (const tr of test) await runTrial(tr, test.length);
+  holdKeys(false); session.end = new Date().toISOString();
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('blink_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), f = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+  if (cfg.autoDownload) download(`blink_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const PAPER = { 2: '33%', 8: '70%' };
+  const table = cfg.showSummary ? `<table><tr><th></th><th>You</th><th>People in the paper</th></tr>
+    ${dual ? `<tr><td>White letter named correctly</td><td>${f(s.t1_accuracy_pct)}</td><td>78%</td></tr>` : ''}
+    ${s.by_lag.map(r => `<tr><td>X noticed when it came ${r.lag} letter${r.lag === 1 ? '' : 's'} after the white one</td><td>${f(r.hit_pct)} (${r.n})</td><td>${PAPER[r.lag] || ''}</td></tr>`).join('')}
+    <tr><td>Said "X" when there was none</td><td>${f(s.false_alarm_pct)}</td><td></td></tr></table>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${s.nTrials} streams · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`blink_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`blink_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__blinkRecord = record;
+}
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>

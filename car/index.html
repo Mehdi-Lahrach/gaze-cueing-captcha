@@ -1,0 +1,598 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car task</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; color: #111; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #444; margin-top: 10px; min-height: 34px; }
+  #fb { position: fixed; left: 0; right: 0; top: 6%; text-align: center; font-size: 28px; font-weight: 600; display: none; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; }
+  .key.on { background: #111; color: #fff; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+  #dbg { position: fixed; left: 8px; bottom: 8px; font: 12px ui-monospace, Consolas, monospace; color: #b00; white-space: pre; display: none; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  textarea, select { font: inherit; font-size: 16px; width: 100%; box-sizing: border-box; padding: 6px 8px; }
+  .choice button { margin: 2px 8px 2px 0; }
+  .choice button.picked { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  textarea { height: 64px; }
+  label.q { display: block; margin: 16px 0 4px; font-weight: 600; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 15px; }
+  td, th { border: 1px solid #ccc; padding: 4px 10px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas>
+  <div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<div id="dbg"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   OCCLUDER CAR TASK
+   Rebuild of Falck, Labouret, Izard, Wertz, Keil & Strickland (2020), "Core cognition in adult vision:
+   A surprising discrepancy between the principles of object continuity and solidity", JEP: General,
+   doi 10.1037/xge0000785. Design, trial lists, keys, warnings and the frame timeline follow the paper
+   and its Supplemental Online Material (Figures S1 and S2, https://osf.io/9daxp/).
+
+   What is copied exactly: event times of every video (ms), J = left / K = right, response time measured
+   from the first frame in which the car is visible, 4 s to answer (Exp 1) or 2 s (Exp 3), warnings for
+   answers slower than 500 ms and for answers before the car is visible, trial lists and their order rules.
+   What is NOT the original: the pictures. The paper used rendered 3D videos; here the same scene is drawn
+   on a canvas (same layout, colours and timing). Instruction wording and the 1 s pause between trials are
+   ours: the paper does not print them.
+
+   Every key below can be overridden from the URL, e.g. index.html?preset=exp3a&violation=continuity
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'exp1',                 // 'exp1' = Experiment 1 (48 test trials) | 'exp3a' = Experiment 3a (9 trials, one violation)
+
+  // Design
+  violationContext: 25,           // exp1: percent of violation trials, 25 (violations rare) or 75 (violations frequent)
+  blocks: 3,                      // exp1: blocks of 16 test trials
+  violation: 'random',            // exp3a: which violation the single test trial shows: 'continuity' | 'solidity' | 'random'
+  familiarization: true,          // exp1: the two introduction videos (car alone, and car bumping into the block)
+
+  // Response
+  keyLeft: 'j',
+  keyRight: 'k',
+  responseWindowMs: 4000,         // time to answer after the car becomes visible
+  trainingWindowMs: 4000,         // same, for training trials (exp3a gives more time in training)
+  slowWarnMs: 500,                // warning if the answer takes longer than this
+  warnMs: 1000,                   // how long a warning stays on screen
+  holdMs: 300,                    // the final picture stays this long after the answer
+  itiMs: 1000,                    // blank between trials (not given in the paper)
+
+  // Session
+  debug: false,                   // show the last key event at the bottom left (for troubleshooting)
+  debrief: true,                  // the questions asked after the last trial
+  fullscreen: false,              // the original showed the video in a normal browser window
+  showSummary: false,
+  dataUrl: '',                    // where the JSON record is POSTed at the end (collector.py: /save)
+  completionUrl: '',
+  pid: '',
+  study: '',
+  autoDownload: false,
+};
+
+/* Event times in ms from the start of each video (Supplemental Figures S1 and S2).
+   up/upEnd: screens start and finish rising. move: car starts. stopFirst: car is behind the first screen.
+   stopSecond: car is behind the second screen (only when it crosses the gap). down: screens start to drop.
+   visible: first frame in which the car can be seen again = time zero for the response time. */
+const PRESETS = {
+  exp1: { car: 'yellow', startFront: 0.080, responseWindowMs: 4000, trainingWindowMs: 4000,
+          tl: { cross: { up: 433,  upEnd: 633,  move: 767,  stopFirst: 1733, stopSecond: 2400, down: 3400, visible: 3500 },
+                stay:  { up: 1100, upEnd: 1300, move: 1433, stopFirst: 2400, stopSecond: null, down: 3400, visible: 3500 } } },
+  exp3a: { car: 'green', startFront: 0.115, responseWindowMs: 2000, trainingWindowMs: 4000, familiarization: false,
+          tl: { cross: { up: 955, upEnd: 1155, move: 1188, stopFirst: 1755, stopSecond: 2188, down: 2683, visible: 2783 },
+                stay:  { up: 955, upEnd: 1155, move: 1188, stopFirst: 1755, stopSecond: null, down: 2250, visible: 2350 } } },
+};
+
+/* ---------------- config resolution ---------------- */
+const url = new URLSearchParams(location.search);
+// neutral aliases for agent runs, so the address does not describe the design: short=1 is preset exp3a; set=1|2 picks the trick (continuity|solidity)
+const presetName = url.get('short') === '1' ? 'exp3a' : (PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset);
+const P = PRESETS[presetName];
+const cfg = Object.assign({}, DEFAULTS, { responseWindowMs: P.responseWindowMs, trainingWindowMs: P.trainingWindowMs },
+                          P.familiarization === false ? { familiarization: false } : {}, { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (typeof d === 'number') cfg[k] = Number(v);
+  else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true');
+  else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';   // served by collector.py
+if (url.get('set') === '1') cfg.violation = 'continuity'; else if (url.get('set') === '2') cfg.violation = 'solidity';
+cfg.violationContext = cfg.violationContext >= 50 ? 75 : 25;
+cfg.keyLeft = cfg.keyLeft.toLowerCase(); cfg.keyRight = cfg.keyRight.toLowerCase();
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+const dateTag = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${dateTag()}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const other = s => s === 'left' ? 'right' : 'left';
+const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+const keyName = k => k.toUpperCase();
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- scene (canvas) ----------------
+   The scene is 854 x 480 units, the size of the original videos. Everything is painted as pixels; nothing in
+   the page's element tree says where the car is. Horizontal positions are fractions of the width, written for
+   a car that travels left to right; right-to-left trials are the mirror image, as in the paper. */
+const BW = 854, BH = 480;
+const G = { floorY: 296,                     // wall meets table
+            occ: [[0.303, 0.467], [0.533, 0.697]],   // the two screens: first (left) and second (right)
+            occTop: 0.42 * BH, hinge: 0.69 * BH,
+            carW: 0.096, carTop: 0.52 * BH, carBottom: 0.665 * BH,
+            stopFirstFront: 0.444,           // car front when it rests behind the first screen (just before the gap)
+            stopSecondFront: 0.695,          // car front when it rests behind the second screen after crossing
+            pastBlockFront: 0.660 };         // car front when revealed just past the solid block
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 32) / BW, (innerHeight - 120) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR);
+  $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+
+function drawCar(front, kind) {
+  const w = G.carW * BW, x1 = front * BW, x0 = x1 - w, top = G.carTop, bot = G.carBottom, c = ctx;
+  c.fillStyle = 'rgba(60,30,0,0.22)'; c.beginPath(); c.ellipse((x0 + x1) / 2, bot + 3, w * 0.52, 5, 0, 0, Math.PI * 2); c.fill();
+  if (kind === 'green') {                                  // symmetric car of Experiments 2 and 3
+    c.fillStyle = '#39b54a'; rr(x0, top + 26, w, bot - top - 34, 9); c.fill();
+    c.fillStyle = '#2f9d3f'; rr(x0 + w * 0.26, top, w * 0.48, 32, 9); c.fill();
+    c.fillStyle = '#1e6b2a'; for (const wx of [x0 + 17, x1 - 17]) { c.beginPath(); c.arc(wx, bot - 8, 9, 0, Math.PI * 2); c.fill(); }
+  } else {                                                 // yellow toy of Experiment 1: cab at the back, bonnet in front
+    c.fillStyle = '#e9b90f'; rr(x0, top, w * 0.50, bot - top - 9, 4); c.fill();           // cab
+    c.fillStyle = '#f6cf2a'; rr(x0 + w * 0.46, top + 20, w * 0.54, bot - top - 29, 4); c.fill();   // bonnet
+    c.fillStyle = '#e9b90f'; rr(x1 - w * 0.22, top + 11, w * 0.10, 11, 2); c.fill();          // chimney
+    c.fillStyle = '#e03a1e'; for (const wx of [x0 + 18, x1 - 16]) { c.beginPath(); c.arc(wx, bot - 8, 9, 0, Math.PI * 2); c.fill(); }
+  }
+}
+/* The solid block of the solidity videos, drawn after the original (Figure 3b of the paper): a rounded, shaded box of the same
+   width as the wall panel that stands ON the table, comes forward to the plane of the screens, fills the gap from top to
+   bottom and throws a shadow on the wall. It must look solid, and clearly different from the flat panel. */
+function drawBlock() {
+  const c = ctx, x = 373, y = 171, w = 104, h = 154, r = 13;
+  c.fillStyle = 'rgba(40,20,0,0.25)'; c.beginPath(); c.ellipse(x + w / 2 + 4, y + h + 2, w * 0.52, 5, 0, 0, Math.PI * 2); c.fill();   // contact shadow on the table
+  c.save(); c.shadowColor = 'rgba(40,40,20,0.35)'; c.shadowBlur = 16 * S * DPR; c.shadowOffsetX = 9 * S * DPR; c.shadowOffsetY = 2 * S * DPR;
+  c.fillStyle = '#1560d4'; rr(x, y, w, h, r); c.fill(); c.restore();
+  let g = c.createLinearGradient(x, 0, x + w, 0);          // rounded sides: darker at both edges, a highlight left of centre
+  g.addColorStop(0, '#0c3f9a'); g.addColorStop(0.10, '#1458c6'); g.addColorStop(0.32, '#3a86f5'); g.addColorStop(0.62, '#1a66dc'); g.addColorStop(0.90, '#1250b6'); g.addColorStop(1, '#0a3686');
+  c.fillStyle = g; rr(x, y, w, h, r); c.fill();
+  g = c.createLinearGradient(0, y, 0, y + h);              // lit from above: lighter top edge, darker towards the table
+  g.addColorStop(0, 'rgba(255,255,255,0.30)'); g.addColorStop(0.07, 'rgba(255,255,255,0.10)'); g.addColorStop(0.5, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,30,0.30)');
+  c.fillStyle = g; rr(x, y, w, h, r); c.fill();
+}
+function drawScreen(xa, xb, a) {       // a = 1 upright, 0 lying flat on the table towards the viewer
+  const th = a * Math.PI / 2, sin = Math.sin(th), cos = Math.cos(th), k = 1 + 0.22 * cos;
+  const yTop = G.hinge - 0.27 * BH * sin + 0.12 * BH * cos, mx = x => (0.5 + (x - 0.5) * k) * BW, c = ctx;
+  c.beginPath(); c.moveTo(xa * BW, G.hinge); c.lineTo(xb * BW, G.hinge); c.lineTo(mx(xb), yTop); c.lineTo(mx(xa), yTop); c.closePath();
+  const l = Math.round(92 - 6 * cos); c.fillStyle = `hsl(190, 85%, ${l - 4}%)`; c.fill();
+  c.strokeStyle = 'hsl(190, 55%, 72%)'; c.lineWidth = 1; c.stroke();
+}
+/* st: { a: screens upright fraction, front: car front or null, block: solid block in the gap, mirror: right-to-left trial, blank } */
+function drawScene(st) {
+  const c = ctx; c.setTransform(S * DPR, 0, 0, S * DPR, 0, 0);
+  if (st.blank) { c.fillStyle = '#ffffff'; c.fillRect(0, 0, BW, BH); return; }
+  c.save();
+  if (st.mirror) { c.translate(BW, 0); c.scale(-1, 1); }
+  let g = c.createLinearGradient(0, 0, 0, G.floorY); g.addColorStop(0, '#f8f6d2'); g.addColorStop(1, '#ece6b4'); c.fillStyle = g; c.fillRect(0, 0, BW, G.floorY);
+  g = c.createLinearGradient(0, G.floorY, 0, BH); g.addColorStop(0, '#cf7f44'); g.addColorStop(1, '#e89a5c'); c.fillStyle = g; c.fillRect(0, G.floorY, BW, BH - G.floorY);
+  c.strokeStyle = 'rgba(120,60,20,0.18)'; c.lineWidth = 1;
+  for (let y = G.floorY + 14; y < BH; y += 22) { c.beginPath(); c.moveTo(0, y); c.lineTo(BW, y + 3); c.stroke(); }
+  // faint reflection on the table in front of the wall panel or block (present in both kinds of video)
+  g = c.createLinearGradient(0, G.floorY, 0, G.floorY + 110); g.addColorStop(0, 'rgba(150,110,190,0.20)'); g.addColorStop(1, 'rgba(150,110,190,0)');
+  c.fillStyle = g; c.fillRect(380, G.floorY, 94, 110);
+  if (!st.block) {                                         // continuity: a FLAT blue surface painted on the back wall. Sharp corners, one colour,
+    c.fillStyle = '#1565dc'; c.fillRect(373, 164, 104, G.floorY - 164);   // and it stops where the wall meets the table, so the table shows in the gap
+  }
+  if (st.front !== null && st.front !== undefined) drawCar(st.front, P.car);
+  if (st.block) drawBlock();                               // solidity: drawn after the car, the block stands slightly in front of the car's path
+  for (const [xa, xb] of G.occ) drawScreen(xa, xb, st.a);
+  c.restore();
+}
+
+/* Where everything is at time t (ms) of a test video. tr.motion: 'cross' = car crosses the gap and stops behind the
+   second screen, 'stay' = car stops behind the first screen. tr.revealAt: 'first' | 'second' = where it is found. */
+function sceneAt(tr, t) {
+  const T = P.tl[tr.motion], F0 = P.startFront, S1 = G.stopFirstFront, S2 = G.stopSecondFront;
+  const dropDur = 2 * (T.visible - T.down);               // the car first shows when the screens are half-way down
+  let a;
+  if (t < T.up) a = 0; else if (t < T.upEnd) a = (t - T.up) / (T.upEnd - T.up); else if (t < T.down) a = 1;
+  else if (t < T.down + dropDur) a = 1 - Math.pow((t - T.down) / dropDur, 1.5); else a = 0;
+  let front;
+  if (t < T.move) front = F0;
+  else if (t < T.stopFirst) front = F0 + (S1 - F0) * (t - T.move) / (T.stopFirst - T.move);
+  else if (tr.motion === 'cross' && t < T.stopSecond) front = S1 + (S2 - S1) * (t - T.stopFirst) / (T.stopSecond - T.stopFirst);
+  else front = tr.motion === 'cross' ? S2 : S1;
+  if (t >= T.down) front = tr.revealAt === 'first' ? S1 : (tr.principle === 'solidity' ? G.pastBlockFront : S2);   // swapped while fully hidden
+  return { a, front, block: tr.principle === 'solidity', mirror: tr.direction === 'RL' };
+}
+
+/* static frame for figures: index.html?frame=1&principle=continuity&violation=1&direction=LR&t=2100 */
+if (url.get('frame') === '1') {
+  sizeCanvas(); $('#hud').style.display = 'none';
+  const tr = makeTrial(url.get('principle') || 'continuity', url.get('direction') || 'LR', url.get('violation') === '1');
+  drawScene(sceneAt(tr, Number(url.get('t') || 0)));
+  return;
+}
+
+/* ---------------- trial lists ---------------- */
+function makeTrial(principle, direction, violation) {
+  // continuity: the car is seen crossing the gap; found behind the second screen (possible) or back behind the first (impossible)
+  // solidity: a block fills the gap and the car stops before it; found before the block (possible) or past it (impossible)
+  const motion = principle === 'continuity' ? 'cross' : 'stay';
+  const expectedAt = motion === 'cross' ? 'second' : 'first';
+  const revealAt = violation ? (expectedAt === 'first' ? 'second' : 'first') : expectedAt;
+  const sideOf = where => (where === 'first') === (direction === 'LR') ? 'left' : 'right';
+  return { principle, direction, violation, motion, revealAt, car_side: sideOf(revealAt), expected_side: sideOf(expectedAt) };
+}
+const VARIANTS = [['continuity', 'LR'], ['continuity', 'RL'], ['solidity', 'LR'], ['solidity', 'RL']];
+function makeSession() {
+  const nonViol = () => VARIANTS.map(([p, d]) => makeTrial(p, d, false));
+  const phases = [];
+  if (cfg.preset === 'exp3a') {
+    // Experiment 3a: 4 training trials with answer cues, a pause, 4 familiarization trials, then one violation (trial 9)
+    const which = ['continuity', 'solidity'].includes(cfg.violation) ? cfg.violation : pick(['continuity', 'solidity']);
+    phases.push({ name: 'training', cues: true, trials: shuffle(nonViol()) });
+    phases.push({ name: 'familiarization', pauseBefore: true, trials: shuffle(nonViol()) });
+    phases.push({ name: 'test', trials: [makeTrial(which, pick(['LR', 'RL']), true)] });
+  } else {
+    // Experiment 1: 4 training trials (the four possible videos), then 3 blocks of 16.
+    // Each block: every principle x direction x violation combination; the frequent kind 3 times, the rare kind once.
+    // The first four test trials are the four frequent videos; the fifth is one rare video chosen at random.
+    const frequentIsViolation = cfg.violationContext === 75;
+    phases.push({ name: 'training', trials: shuffle(nonViol()) });
+    const test = [];
+    for (let b = 1; b <= cfg.blocks; b++) {
+      const freq = [], rare = VARIANTS.map(([p, d]) => makeTrial(p, d, !frequentIsViolation));
+      for (let r = 0; r < 3; r++) for (const [p, d] of VARIANTS) freq.push(makeTrial(p, d, frequentIsViolation));
+      let block;
+      if (b === 1) {
+        shuffle(rare); const first4 = shuffle(VARIANTS.map(([p, d]) => makeTrial(p, d, frequentIsViolation)));
+        block = first4.concat([rare[0]], shuffle(freq.slice(4).concat(rare.slice(1))));
+      } else block = shuffle(freq.concat(rare));
+      block.forEach(t => { t.block = b; }); test.push(...block);
+    }
+    phases.push({ name: 'test', trials: test });
+  }
+  let i = 0;
+  for (const ph of phases) ph.trials.forEach((t, k) => { t.phase = ph.name; t.block = t.block || 0; t.trial = k + 1; t.index = ++i; });
+  return phases;
+}
+
+/* ---------------- input ---------------- */
+/* Some browser extensions (Vimium, Surfingkeys and other keyboard-shortcut tools) use single letters such as J and K
+   as their own shortcuts and swallow them before a web page can see them; Space is not affected. They step aside
+   while a text field has the focus. So during the task an invisible text field keeps the focus, and the key presses
+   reach this page. The keyboard check before the practice trials verifies that it worked on this computer. */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let presses = [], listening = false, otherKeys = 0;   // otherKeys: presses on any key other than the two answer keys during a trial
+let carShown = false, answered = false;               // state of the running trial, used only for the troubleshooting line
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'PrintScreen', 'OS'];
+const dbgLines = [];
+function dbg(line) {                                   // index.html?debug=1 lists what happened to the last five key presses
+  if (!cfg.debug) return;
+  dbgLines.push(line); while (dbgLines.length > 5) dbgLines.shift();
+  const d = $('#dbg'); d.style.display = 'block'; d.textContent = dbgLines.join('\n');
+}
+addEventListener('keydown', e => {
+  if (MODIFIERS.includes(e.key)) return;               // Shift, Windows key and so on (for example a screenshot shortcut)
+  // Match the physical key (e.code, e.g. KeyJ) first, so the answer keys work whatever keyboard layout is active
+  // (Arabic, AZERTY, Caps Lock); fall back to the character typed.
+  const byCode = c => c === 'Key' + cfg.keyLeft.toUpperCase() ? cfg.keyLeft : c === 'Key' + cfg.keyRight.toUpperCase() ? cfg.keyRight : null;
+  const ch = (e.key || '').toLowerCase();
+  const k = byCode(e.code || '') || (ch === cfg.keyLeft || ch === cfg.keyRight ? ch : null);
+  const name = k ? k.toUpperCase() : `key "${e.key}"`;
+  if (keyCheckWaiter) {                                // the keyboard check is waiting for one particular key
+    if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); dbg(`${name}: received by the keyboard check`); w.resolve(); }
+    return;
+  }
+  if (!listening) { dbg(`${name}: ignored, no video is playing (message or pause between trials)`); return; }
+  if (e.repeat) { dbg(`${name}: ignored, the key is being held down`); return; }
+  if (!k) { otherKeys++; dbg(`${name}: not an answer key`); return; }
+  dbg(`${name}: ` + (answered ? 'ignored, this trial already has an answer' : carShown ? 'ACCEPTED as the answer' : 'too early, the car is not visible yet'));
+  // e.isTrusted is false for key events made by a script inside the page, true for a real keyboard
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true }); e.preventDefault();
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+/* ---------------- screens ---------------- */
+function showText(html, { button = 'Continue', keys = [' ', 'enter'] } = {}) {
+  return new Promise(resolve => {
+    const box = $('#text'), card = $('#card');
+    card.innerHTML = html + (button ? `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>` : '');
+    box.style.display = 'flex';
+    const shownAt = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - shownAt < 300) return; if (keys.includes(e.key.toLowerCase())) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey);
+    if (button) $('#cont').onclick = done;
+  });
+}
+async function warn(msg) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(cfg.warnMs); fb.style.display = 'none'; }
+// Reminder under the video. hint = side to press, shown in words during cued practice trials (Experiment 3: "answer cues").
+// pressed = side the participant just pressed: that key turns blue, which only confirms that the press was received.
+const keysHud = (hint, pressed) => {
+  const K = side => `<span class="key${pressed === side ? ' pressed' : ''}">${keyName(side === 'left' ? cfg.keyLeft : cfg.keyRight)}</span>`;
+  let extra = '';
+  if (pressed) extra = ` &nbsp;&nbsp; <b style="color:#1a5fd0">You pressed ${keyName(pressed === 'left' ? cfg.keyLeft : cfg.keyRight)}</b>`;
+  else if (hint) extra = ` &nbsp;&nbsp; <b id="hint" data-key="${keyName(hint === 'left' ? cfg.keyLeft : cfg.keyRight)}">Practice hint: the car is on the ${hint}, so press ${keyName(hint === 'left' ? cfg.keyLeft : cfg.keyRight)}</b>`;
+  return `${K('left')} = left &nbsp;&nbsp; ${K('right')} = right${extra}`;
+};
+
+/* Keyboard check: the participant presses each answer key once. If a key does not arrive within 6 s, the page explains
+   the usual cause (an extension capturing the key) and what to do. Not in the paper; added after a pilot run in which
+   the Vimium extension swallowed J and K. */
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card');
+  box.style.display = 'flex';
+  for (const side of ['left', 'right']) {
+    const key = side === 'left' ? cfg.keyLeft : cfg.keyRight, name = keyName(key), t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML =
+      `<b>This page is not receiving the ${name} key.</b><br>1. Click once on this page and press ${name} again.<br>
+       2. If that does not help, a browser extension is capturing the key. Keyboard-shortcut extensions such as Vimium use J and K.
+       Open this page in a private (incognito) window, or switch that extension off for this page, and start again.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(450);
+  }
+  res.passed = true; box.style.display = 'none';
+  return res;
+}
+
+/* ---------------- one trial ---------------- */
+const data = [];
+async function runTrial(tr, ph, nInPhase) {
+  const T = P.tl[tr.motion], isTraining = ph.name === 'training';
+  const windowMs = isTraining ? cfg.trainingWindowMs : cfg.responseWindowMs;
+  $('#keys').innerHTML = keysHud(null); $('#tn').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  holdKeys(true);
+  presses = []; otherKeys = 0; carShown = false; answered = false; hiddenFlag = document.hidden; blurFlag = false; listening = true;
+  let drops = 0, visibleTs = null, response = null, early = 0, earlyUntrusted = 0, seen = 0, ts = await nextFrame();
+  const t0 = ts; let last = ts;
+  while (true) {
+    const t = ts - t0;
+    drawScene(sceneAt(tr, t));
+    if (visibleTs === null && t >= T.visible - FRAME / 2) { visibleTs = ts; carShown = true; if (ph.cues) $('#keys').innerHTML = keysHud(tr.car_side); }
+    while (seen < presses.length) {                        // answers before the car is visible are counted, not accepted
+      const p = presses[seen++];
+      if (visibleTs === null || p.t < visibleTs) { early++; if (!p.trusted) earlyUntrusted++; }
+      else if (!response) { response = p; answered = true; }
+    }
+    if (response || (visibleTs !== null && ts - visibleTs > windowMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  listening = false;
+  const side = response ? (response.key === cfg.keyLeft ? 'left' : 'right') : null;
+  const rt = response ? Math.round((response.t - visibleTs) * 10) / 10 : null;
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, block: tr.block, trial: tr.trial, index: tr.index,
+    principle: tr.principle, motion: tr.motion, direction: tr.direction, violation: tr.violation,
+    car_side: tr.car_side, expected_side: tr.expected_side,
+    response: response ? keyName(response.key) : null, response_side: side,
+    correct: response ? side === tr.car_side : false, answered_expected_side: response ? side === tr.expected_side : null,
+    rt_ms: rt, missed: !response, too_slow: rt !== null && rt > cfg.slowWarnMs, early_attempts: early,
+    key_trusted: response ? response.trusted : null, untrusted_early: earlyUntrusted, other_keys: otherKeys,
+    window_ms: windowMs, t_visible_planned: T.visible, t_visible_actual: Math.round((visibleTs - t0) * 10) / 10,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('car_task_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (response) { $('#keys').innerHTML = keysHud(null, side); await sleep(cfg.holdMs); }   // the pressed key lights up blue: the answer was received
+  drawScene({ blank: true }); $('#keys').innerHTML = ''; $('#tn').textContent = '';
+  // Warnings as in the paper: answering before the car is visible, and answers slower than 500 ms. No right/wrong feedback.
+  if (early > 0 && !response) await warn('You pressed before the screens dropped. Wait until you can see the car');
+  else if (early > 0) await warn('Too early: wait until the screens drop');
+  else if (!response) await warn(otherKeys > 0 ? `Use the ${keyName(cfg.keyLeft)} and ${keyName(cfg.keyRight)} keys` : 'No key press received in time');
+  else if (rec.too_slow) await warn('Answer received, but too slow. Try to answer in under half a second');
+  await sleep(cfg.itiMs);
+  return rec;
+}
+
+/* Experiment 1 introduction videos: the car alone slowing to a halt, and the car bumping into the block. Screens lie flat. */
+async function playIntro(kind) {
+  const F0 = P.startFront, dur = kind === 'bump' ? 1000 : 2400, end = kind === 'bump' ? 0.444 : 0.90;
+  let ts = await nextFrame(); const t0 = ts;
+  while (ts - t0 < dur + 1700) {
+    const t = ts - t0 - 600; let f = F0;
+    if (t > 0) { const p = Math.min(1, t / dur); f = F0 + (end - F0) * (kind === 'bump' ? p : 1 - Math.pow(1 - p, 2)); }
+    drawScene({ a: 0, front: f, block: kind === 'bump', mirror: false });
+    ts = await nextFrame();
+  }
+  drawScene({ blank: true }); await sleep(500);
+}
+
+/* ---------------- session, summary, saving ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'occluder-car', code: '', start: new Date().toISOString(), end: null, config: cfg, debrief: null,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, screen_w: screen.width, screen_h: screen.height, scale: null } };
+
+function summary() {
+  const test = data.filter(d => d.phase !== 'training');
+  const nv = test.filter(d => !d.violation), v = test.filter(d => d.violation), acc = a => a.length ? a.filter(d => d.correct).length / a.length : null;
+  const rtOk = a => a.filter(d => d.correct && d.rt_ms !== null).map(d => d.rt_ms);
+  const firstV = v[0] || null, i1 = firstV ? firstV.index : Infinity;
+  return {
+    nTrials: test.length, accuracy: acc(test),
+    accuracy_nonviolation: acc(nv), accuracy_violation: acc(v),
+    median_rt_nonviolation: median(rtOk(nv)), median_rt_violation: median(rtOk(v)),
+    first_violation: firstV ? { index: firstV.index, principle: firstV.principle, correct: firstV.correct, rt_ms: firstV.rt_ms } : null,
+    mean_rt_before_first_violation: mean(rtOk(test.filter(d => d.index < i1))),
+    mean_rt_after_first_violation: mean(rtOk(test.filter(d => d.index > i1))),
+    early_attempts: data.reduce((s, d) => s + d.early_attempts, 0), missed: test.filter(d => d.missed).length,
+    untrustedPresses: data.filter(d => d.key_trusted === false).length + data.reduce((s, d) => s + d.untrusted_early, 0),
+  };
+}
+function toCsv(rows) {
+  const cols = Object.keys(rows[0]);
+  const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v));
+  return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+}
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false;
+  const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+/* Questions after the last trial. Experiment 1 wording is quoted from the paper; the two control questions of
+   Experiment 3 are described but not printed in the paper, so their wording here is ours. */
+function askForm(html, ids) {
+  return new Promise(resolve => {
+    const box = $('#text'), card = $('#card');
+    card.innerHTML = html + '<p><button id="cont">Continue</button></p>'; box.style.display = 'flex';
+    for (const b of card.querySelectorAll('.choice button')) b.onclick = () => {      // click an answer: it turns blue and is stored
+      $('#' + b.dataset.for).value = b.dataset.v; for (const o of card.querySelectorAll(`.choice button[data-for="${b.dataset.for}"]`)) o.classList.toggle('picked', o === b); };
+    $('#cont').onclick = () => { const out = {}; for (const id of ids) out[id] = ($('#' + id).value || '').trim(); box.style.display = 'none'; resolve(out); };
+  });
+}
+const choice = (id, opts) => `<span class="choice">${opts.map(o => `<button type="button" data-for="${id}" data-v="${o}">${o}</button>`).join('')}</span><input type="hidden" id="${id}">`;
+const yn = id => choice(id, ['Yes', 'No']);
+async function debrief() {
+  if (cfg.preset === 'exp3a') {
+    return askForm(`<h1>Three last questions</h1>
+      <label class="q">Did you ever notice the car appearing to have moved in a physically impossible way?</label>${yn('impossible')}
+      <label class="q">Did the car ever appear to have been replaced by a different car?</label>${yn('replaced')}
+      <label class="q">Did you see any flickering during the animations?</label>${yn('flicker')}`, ['impossible', 'replaced', 'flicker']);
+  }
+  const a = await askForm(`<h1>A few last questions</h1>
+    <label class="q">Did you ever notice that the car did something physically impossible? If so, what did it do?</label><textarea id="noticed"></textarea>`, ['noticed']);
+  const b = await askForm(`<h1>A few last questions</h1>
+    <label class="q">Did you ever get the impression that the car went through the solid block?</label>${yn('through_block')}
+    <label class="q">Did you ever get the impression that the car appeared in a location that it should not have appeared in, by "popping out and into existence"?</label>${yn('popping')}
+    <label class="q">Was one type of physical violation more surprising or inexplicable than the other? Which one?</label><textarea id="more_surprising"></textarea>
+    <label class="q">Did you encounter any issue?</label><textarea id="issues"></textarea>
+    <label class="q">Did you use any special strategy?</label><textarea id="strategy"></textarea>
+    <label class="q">How well do you think you performed in giving the correct left or right answer?</label>
+    ${choice('self_rating', ['Very well', 'Well', 'Average', 'Badly', 'Very badly'])}`,
+    ['through_block', 'popping', 'more_surprising', 'issues', 'strategy', 'self_rating']);
+  return Object.assign(a, b);
+}
+
+function instructions() {
+  const L = `<span class="key">${keyName(cfg.keyLeft)}</span>`, R = `<span class="key">${keyName(cfg.keyRight)}</span>`;
+  return `<h1>Instructions</h1>
+    <p>In each short video a toy car drives along a table. Two screens stand up and hide part of its path. A moment after the car has stopped, both screens drop.</p>
+    <p><b>Your task: say on which side the car is once the screens have dropped.</b></p>
+    <p>Press ${L} if the car is on the <b>left</b>, and ${R} if it is on the <b>right</b>. Use the index and middle fingers of the hand you write with.</p>
+    <p><b>Answer as fast as you can.</b> Speed matters more than getting every answer right. You will see a warning if you take longer than half a second.</p>
+    <p>Do not press before the screens drop. An answer given before the car can be seen does not count.</p>`;
+}
+
+/* ---------------- main ---------------- */
+async function main() {
+  sizeCanvas(); drawScene({ blank: true });
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 1000);
+  await estimateRefresh(); clearTimeout(notice);
+  session.env.refresh_hz = refreshHz;
+  const phases = makeSession(), nTotal = phases.reduce((s, p) => s + p.trials.length, 0);
+  const mins = Math.max(1, Math.round((nTotal * 6.5 + 60) / 60));
+  await showText(`<h1>Car task</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keyboard, so make sure it is within reach.</p>
+    <p class="muted">Participant: ${cfg.pid}</p>`, { button: 'Start' });
+  if (cfg.fullscreen) { try { await document.documentElement.requestFullscreen(); await sleep(400); } catch (e) {} }
+  while (innerWidth < 560 || innerHeight < 430) {
+    $('#card').innerHTML = `<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>`; $('#text').style.display = 'flex'; await sleep(400);
+  }
+  $('#text').style.display = 'none'; sizeCanvas(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+  await showText(instructions(), { button: 'Continue' });
+  session.env.key_check = await keyCheck();
+  if (cfg.familiarization) {
+    await showText(`<h1>First, two short videos</h1><p>They show the car and the table. Just watch; there is nothing to press.</p>`, { button: 'Watch' });
+    await playIntro('halt'); await playIntro('bump');
+  }
+  for (const ph of phases) {
+    if (ph.name === 'training') await showText(`<h1>Practice</h1><p>${ph.trials.length} practice trials. Remember: ${keysHud(null)}. Answer as soon as the screens drop.${ph.cues ? ' In these first trials a hint under the video tells you which key to press. The hint is there before you press: it is not your answer.' : ''}</p>`, { button: 'Start practice' });
+    else if (ph.pauseBefore) await showText(`<h1>Short pause</h1><p>The next trials have no hint. Answer as fast as you can.</p>`, { button: 'Continue' });
+    else if (ph.name === 'test' && cfg.preset === 'exp1') {
+      const wrong = data.filter(d => d.phase === 'training' && !d.correct).length;
+      await showText((wrong >= 2 ? `<h1>Reminder</h1><p>Press ${keysHud(null)} for the side where the car <b>is</b> after the screens drop. Wait for the screens to drop, then answer as fast as you can.</p>` : `<h1>Practice finished</h1>`) +
+        `<p>The real trials start now: ${ph.trials.length} trials in ${cfg.blocks} parts.</p>`, { button: 'Start' });
+    }
+    let block = ph.trials[0].block;
+    for (const tr of ph.trials) {
+      if (tr.block !== block) { await showText(`<h1>Break</h1><p>Part ${block} of ${cfg.blocks} finished. Continue when you are ready.</p>`, { button: 'Continue' }); block = tr.block; }
+      await runTrial(tr, ph, ph.trials.length);
+    }
+  }
+  holdKeys(false);
+  session.end = new Date().toISOString();
+  if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch (e) {} }
+  if (cfg.debrief) session.debrief = await debrief();
+  await finish();
+}
+
+async function finish() {
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('car_task_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) {
+    const sent = await sendRecord(record);
+    posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below and give it to the researcher.</p>';
+  }
+  const stamp = session.start.replace(/[:.]/g, '-');
+  if (cfg.autoDownload) download(`car_task_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const pct = x => x === null ? 'n/a' : (x * 100).toFixed(0) + '%', ms = x => x === null ? 'n/a' : x.toFixed(0) + ' ms';
+  const table = cfg.showSummary ? `<table><tr><th></th><th>Correct</th><th>Median RT (correct)</th></tr>
+    <tr><td>Possible endings</td><td>${pct(s.accuracy_nonviolation)}</td><td>${ms(s.median_rt_nonviolation)}</td></tr>
+    <tr><td>Impossible endings</td><td>${pct(s.accuracy_violation)}</td><td>${ms(s.median_rt_violation)}</td></tr></table>
+    <p class="muted">First impossible ending: ${s.first_violation ? (s.first_violation.correct ? 'correct' : 'wrong or missed') + (s.first_violation.rt_ms !== null ? ', ' + ms(s.first_violation.rt_ms) : '') : 'none'} · early presses ${s.early_attempts}</p>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p>
+    <p class="muted">${s.nTrials} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`car_task_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`car_task_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__carTaskRecord = record;
+}
+
+addEventListener('resize', () => { if (!listening) { sizeCanvas(); drawScene({ blank: true }); } });
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>

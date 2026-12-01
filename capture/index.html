@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moving discs 2</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #label { min-height: 34px; font-size: 22px; font-weight: 600; color: #eee; margin-bottom: 6px; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #bbb; margin-top: 10px; min-height: 34px; }
+  #fb { position: fixed; left: 0; right: 0; top: 5%; text-align: center; font-size: 26px; font-weight: 600; color: #fff; display: none; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+  #dbg { position: fixed; left: 8px; bottom: 8px; font: 12px ui-monospace, Consolas, monospace; color: #f88; white-space: pre; display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="label"></div><div id="wrap"><canvas id="stim"></canvas>
+  <div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<div id="dbg"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   CAUSAL CAPTURE
+   Rebuild of Scholl & Nakayama (2002), "Causal capture: Contextual effects on the perception of collision events",
+   Psychological Science 13(6), 493-498, Experiment 1. https://perception.yale.edu/papers/02-Scholl-Nakayama-PsychSci.pdf
+
+   Two discs, A and B. In a LAUNCH, A moves until it touches B, stops, and B moves off: people see A hit B. In the
+   test event of interest the two discs overlap COMPLETELY before A stops and B moves off: alone, this is usually seen
+   as one disc passing over the other (a "pass"). Shown together with a real launch just below it, at the same moment,
+   the same test event is seen as a launch. The participant always judges the upper event: launch or pass.
+
+   Four conditions (the test event is the upper row; the context event, when there is one, is the lower row):
+     launch          upper: a real launch (0% overlap), nothing below
+     pass            upper: full overlap, nothing below
+     launch_context  upper: full overlap; lower: a real launch, synchronised
+     single_context  upper: full overlap; lower: one disc that travels across, always directly under the moving disc,
+                     and changes colour at the moment of overlap
+   Their result (N = 14, 20 trials per condition): "launch" reported on 100%, 10.7%, 92.1% and 5% of trials.
+
+   Copied from the paper: red and green discs on black, 2.87 deg in a 33.4 x 25 deg display (here 69 px in 800 x 600);
+   horizontal motion; discs static for 200 ms, 750 ms of motion (375 ms for A, then 375 ms for B), discs disappear
+   200 ms later, blank until the answer; A starts near one edge (left or right at random); in a launch B starts with its
+   near edge on the centre line and speeds are 34.09 deg/s; with full overlap B starts centred and speeds are 37.92 deg/s;
+   A is drawn in front of B; the upper event sits one disc-diameter above the centre, with one diameter of blank space
+   between the two rows; the lower event moves in the same direction; conditions in random order.
+
+   Not from the paper: the short default (8 trials per condition instead of 20), the two examples and four practice
+   trials, the L and P keys (the paper does not name its keys; a later paper from the same group used L and P), the
+   wording, the keyboard check, the 15 s limit, the 500 ms blank before each trial, the rule that an answer counts only
+   once the motion is over, and giving the lower event the same colours as the upper one (the paper does not say).
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'short',                // 'short' = 8 trials per condition (32) | 'paper' = 20 per condition (80)
+  reps: 8,
+  practice: true,                 // four practice trials, one per condition
+  demo: true,                     // two examples before the practice
+  staticMs: 200, moveMs: 375, afterMs: 200,   // per the paper: 200 ms still, 375 + 375 ms of motion, gone 200 ms later
+  preBlankMs: 500, timeoutMs: 15000, itiMs: 600,
+  keyLaunch: 'l', keyPass: 'p',
+  debug: false, showSummary: false,
+  dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false,
+};
+const PRESETS = { short: {}, paper: { reps: 20 } };
+const CONDS = ['launch', 'pass', 'launch_context', 'single_context'];
+const PAPER = { launch: 100, pass: 10.7, launch_context: 92.1, single_context: 5 };
+
+const url = new URLSearchParams(location.search);
+const presetName = PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset;
+const cfg = Object.assign({}, DEFAULTS, PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+cfg.keyLaunch = cfg.keyLaunch.toLowerCase(); cfg.keyPass = cfg.keyPass.toLowerCase();
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const keyName = k => k.toUpperCase();
+const clamp01 = x => Math.max(0, Math.min(1, x));
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- display (canvas) ----------------
+   800 x 600 units = 33.4 x 25 degrees, so one degree is 23.95 units. Nothing in the page's element tree says which
+   condition is on screen. */
+const BW = 800, BH = 600, PPD = BW / 33.4, D = 2.87 * PPD, START = 14.22 * PPD;   // START: distance of A's start from the centre line
+const Y_TEST = BH / 2 - 1.5 * D, Y_CTX = BH / 2 + 0.5 * D;
+const RED = '#ff2a1a', GREEN = '#17d42b';
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 32) / BW, (innerHeight - 150) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function disc(x, y, col) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, D / 2, 0, Math.PI * 2); ctx.fill(); }
+/* One event at time t (ms since the discs appeared). kind: 'launch' | 'overlap' | 'single'. dir: +1 = A comes from the left. */
+function drawEvent(kind, y, t, dir, colA, colB) {
+  const cx = BW / 2, p1 = clamp01((t - cfg.staticMs) / cfg.moveMs), p2 = clamp01((t - cfg.staticMs - cfg.moveMs) / cfg.moveMs);
+  if (kind === 'launch') {                 // A stops when it touches B; B starts with its near edge on the centre line
+    const xb = cx + dir * (D / 2 + p2 * (START - D / 2)), xa = cx - dir * (START - p1 * (START - D / 2));
+    disc(xb, y, colB); disc(xa, y, colA);
+  } else if (kind === 'overlap') {         // A stops when it covers B completely; B starts on the centre line; A is in front
+    const xb = cx + dir * p2 * START, xa = cx - dir * START * (1 - p1);
+    disc(xb, y, colB); disc(xa, y, colA);
+  } else {                                 // one disc, always directly under the moving disc of the upper event; colour changes at the overlap
+    const x = p2 > 0 ? cx + dir * p2 * START : cx - dir * START * (1 - p1);
+    disc(x, y, p2 > 0 ? colB : colA);
+  }
+}
+function draw(tr, t) {                      // tr null or t null: blank
+  ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, BW, BH);
+  if (!tr || t === null) return;
+  drawEvent(tr.condition === 'launch' ? 'launch' : 'overlap', Y_TEST, t, tr.dir, tr.colA, tr.colB);
+  if (tr.condition === 'launch_context') drawEvent('launch', Y_CTX, t, tr.dir, tr.colA, tr.colB);
+  if (tr.condition === 'single_context') drawEvent('single', Y_CTX, t, tr.dir, tr.colA, tr.colB);
+}
+const T_MOTION_END = () => cfg.staticMs + 2 * cfg.moveMs, T_GONE = () => cfg.staticMs + 2 * cfg.moveMs + cfg.afterMs;
+if (url.get('frame')) {                     // still picture for figures: ?frame=1&condition=launch_context&t=575&dir=1
+  sizeCanvas(); $('#hud').style.display = 'none';
+  draw({ condition: url.get('condition') || 'pass', dir: Number(url.get('dir') || 1), colA: RED, colB: GREEN }, Number(url.get('t') || 0)); return;
+}
+
+/* ---------------- keyboard (invisible focus field, see the Ternus task) ---------------- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let presses = [], listening = false, otherKeys = 0, motionOver = false, answered = false;
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'PrintScreen', 'OS'];
+const dbgLines = [];
+function dbg(line) { if (!cfg.debug) return; dbgLines.push(line); while (dbgLines.length > 5) dbgLines.shift(); const d = $('#dbg'); d.style.display = 'block'; d.textContent = dbgLines.join('\n'); }
+addEventListener('keydown', e => {
+  if (MODIFIERS.includes(e.key)) return;
+  const byCode = c => c === 'Key' + cfg.keyLaunch.toUpperCase() ? cfg.keyLaunch : c === 'Key' + cfg.keyPass.toUpperCase() ? cfg.keyPass : null;
+  const ch = (e.key || '').toLowerCase();
+  const k = byCode(e.code || '') || (ch === cfg.keyLaunch || ch === cfg.keyPass ? ch : null), name = k ? k.toUpperCase() : `key "${e.key}"`;
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (!listening) { dbg(`${name}: ignored, no trial is running`); return; }
+  if (e.repeat) { dbg(`${name}: ignored, the key is being held down`); return; }
+  if (!k) { otherKeys++; dbg(`${name}: not an answer key`); return; }
+  dbg(`${name}: ` + (answered ? 'ignored, this trial already has an answer' : motionOver ? 'ACCEPTED as the answer' : 'too early, the discs are still moving'));
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true }); e.preventDefault();
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+/* ---------------- screens ---------------- */
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(1100); fb.style.display = 'none'; }
+const keysHud = pressed => {
+  const K = (k, p) => `<span class="key${pressed === p ? ' pressed' : ''}">${keyName(k)}</span>`;
+  return `${K(cfg.keyLaunch, 'launch')} = launch &nbsp;&nbsp;&nbsp; ${K(cfg.keyPass, 'pass')} = pass &nbsp;&nbsp;&nbsp; <span style="color:#888">judge the upper row</span>`;
+};
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const key of [cfg.keyLaunch, cfg.keyPass]) {
+    const name = keyName(key), t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML =
+      `<b>This page is not receiving the ${name} key.</b><br>1. Click once on this page and press ${name} again.<br>
+       2. If that does not help, a browser extension is capturing the key. Open this page in a private (incognito) window, or switch that extension off for this page, and start again.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(450);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+const mkTrial = (condition, i) => { const red = Math.random() < 0.5; return { condition, dir: i % 2 ? 1 : -1, colA: red ? RED : GREEN, colB: red ? GREEN : RED }; };
+async function playDemo(condition, text) {           // a labelled example, shown three times; nothing to press
+  $('#label').textContent = text; $('#keys').innerHTML = ''; $('#tn').textContent = 'Example: just watch';
+  for (let k = 0; k < 3; k++) {
+    const tr = mkTrial(condition, k); let ts = await nextFrame(); const t0 = ts + 500;
+    while (ts - t0 < T_GONE()) { draw(tr, ts < t0 ? null : ts - t0); ts = await nextFrame(); }
+    draw(null); await sleep(500);
+  }
+  $('#label').textContent = ''; $('#tn').textContent = '';
+}
+
+/* ---------------- one trial ---------------- */
+const data = [];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true);
+  $('#keys').innerHTML = keysHud(null); $('#tn').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  presses = []; otherKeys = 0; motionOver = false; answered = false; hiddenFlag = document.hidden; blurFlag = false; draw(null);
+  let ts = await nextFrame(); const tPre = ts;
+  while (ts - tPre < cfg.preBlankMs - FRAME / 2) ts = await nextFrame();
+  listening = true;
+  const t0 = ts, endMotion = T_MOTION_END(), gone = T_GONE();
+  let last = ts, drops = 0, seen = 0, early = 0, response = null, tOverlap = null, tEnd = null, tGone = null;
+  while (true) {
+    const t = ts - t0;
+    if (t < gone - FRAME / 2) draw(tr, t); else { if (tGone === null) tGone = t; draw(null); }
+    if (tOverlap === null && t >= cfg.staticMs + cfg.moveMs - FRAME / 2) tOverlap = t;      // the moment of contact (launch) or full overlap
+    if (tEnd === null && t >= endMotion - FRAME / 2) { tEnd = t; motionOver = true; }
+    while (seen < presses.length) {
+      const p = presses[seen++];
+      if (tEnd === null || p.t < t0 + tEnd) early++;                 // an answer before the event has finished is not about the event
+      else if (!response) { response = p; answered = true; }
+    }
+    if (response || t > endMotion + cfg.timeoutMs) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  listening = false;
+  const said = response ? (response.key === cfg.keyLaunch ? 'launch' : 'pass') : null;
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, trial: tr.trial, index: tr.index,
+    condition: tr.condition, has_context: tr.condition.endsWith('_context'), direction: tr.dir > 0 ? 'left_to_right' : 'right_to_left', a_colour: tr.colA === RED ? 'red' : 'green',
+    response: response ? keyName(response.key) : null, said, said_launch: response ? said === 'launch' : null,
+    rt_ms: response ? Math.round((response.t - t0 - tEnd) * 10) / 10 : null,           // from the end of the motion
+    answered_before_discs_gone: response ? (response.t - t0) < gone : null,
+    missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
+    t_overlap_planned: cfg.staticMs + cfg.moveMs, t_overlap_actual: tOverlap === null ? null : Math.round(tOverlap * 10) / 10,
+    t_motion_end_actual: tEnd === null ? null : Math.round(tEnd * 10) / 10,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('capture_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (response) { $('#keys').innerHTML = keysHud(said); await sleep(250); }
+  draw(null); $('#keys').innerHTML = ''; $('#tn').textContent = '';
+  if (!response) await warn(otherKeys > 0 ? `Use the ${keyName(cfg.keyLaunch)} and ${keyName(cfg.keyPass)} keys` : (early > 0 ? 'Too early: wait until the discs have stopped' : 'No key press received'));
+  await sleep(cfg.itiMs);
+}
+
+/* ---------------- session ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'causal-capture', start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function summary() {
+  const test = data.filter(d => d.phase === 'test'), ans = test.filter(d => !d.missed);
+  const by = {}; for (const c of CONDS) { const a = ans.filter(d => d.condition === c); by[c] = { n: a.length, pct_launch: a.length ? 100 * a.filter(d => d.said_launch).length / a.length : null }; }
+  const r = ans.map(d => d.rt_ms).sort((a, b) => a - b);
+  return { nTrials: test.length, answered: ans.length, missed: test.length - ans.length, accuracy: null, by_condition: by,
+    capture_effect_points: (by.launch_context.pct_launch === null || by.pass.pct_launch === null) ? null : by.launch_context.pct_launch - by.pass.pct_launch,
+    median_rt_ms: r.length ? r[r.length >> 1] : null, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+async function main() {
+  sizeCanvas(); draw(null);
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  let i = 0;
+  const practice = cfg.practice ? shuffle(CONDS.map((c, k) => mkTrial(c, k))).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i })) : [];
+  const test = shuffle(CONDS.flatMap(c => Array.from({ length: cfg.reps }, (_, k) => mkTrial(c, k)))).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 3.3 + (cfg.demo ? 20 : 0) + 40) / 60));
+  await showText(`<h1>Moving discs</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keyboard.</p><p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < 560 || innerHeight < 480) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+  const L = `<span class="key">${keyName(cfg.keyLaunch)}</span>`, P = `<span class="key">${keyName(cfg.keyPass)}</span>`;
+  await showText(`<h1>Instructions</h1>
+    <p>You will see short events with a red disc and a green disc. One disc moves towards the other, and then the other moves away. It can look like one of two things:</p>
+    <p><b>Launch.</b> The first disc hits the second and makes it move, like one billiard ball hitting another.</p>
+    <p><b>Pass.</b> One disc simply passes over the other, which stays where it is.</p>
+    <p>Press ${L} if it looked like a <b>launch</b>, and ${P} if it looked like a <b>pass</b>. Answer after the discs have stopped.</p>
+    <p><b>Sometimes there are two rows of discs. Always judge the upper row.</b> The lower row is not what you are asked about.</p>
+    <p>There is no right or wrong answer. Say what it looked like to you.</p>`);
+  session.env.key_check = await keyCheck();
+  if (cfg.demo) {
+    await showText(`<h1>Two examples</h1><p>First an example of each, shown three times. Just watch; there is nothing to press.</p>`, 'Watch');
+    await playDemo('launch', 'Example of a launch'); await playDemo('pass', 'Example of a pass');
+  }
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. ${L} = launch, ${P} = pass. Judge the upper row.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials.</p>`, 'Start');
+  }
+  for (const tr of test) await runTrial(tr, test.length);
+  holdKeys(false); session.end = new Date().toISOString();
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('capture_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-');
+  if (cfg.autoDownload) download(`capture_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const NAMES = { launch: 'Real launch, alone', pass: 'Full overlap, alone', launch_context: 'Full overlap, with a real launch below', single_context: 'Full overlap, with a single disc below' };
+  const table = cfg.showSummary ? `<table><tr><th>What was shown (upper row)</th><th>You said "launch"</th><th>People in the paper</th></tr>
+    ${CONDS.map(c => `<tr><td>${NAMES[c]}</td><td>${s.by_condition[c].pct_launch === null ? 'n/a' : s.by_condition[c].pct_launch.toFixed(0) + '%'} (${s.by_condition[c].n})</td><td>${PAPER[c]}%</td></tr>`).join('')}</table>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${s.nTrials} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`capture_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`capture_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__captureRecord = record;
+}
+addEventListener('resize', () => { if (!listening) { sizeCanvas(); draw(null); } });
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>

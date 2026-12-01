@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moving discs</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #808080; color: #111; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #label { min-height: 34px; font-size: 22px; font-weight: 600; color: #111; margin-bottom: 8px; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #1c1c1c; margin-top: 10px; min-height: 34px; }
+  #fb { position: fixed; left: 0; right: 0; top: 6%; text-align: center; font-size: 26px; font-weight: 600; display: none; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+  #dbg { position: fixed; left: 8px; bottom: 8px; font: 12px ui-monospace, Consolas, monospace; color: #700; white-space: pre; display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="label"></div><div id="wrap"><canvas id="stim"></canvas>
+  <div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<div id="dbg"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   TERNUS DISPLAY  (Pikler 1917; Ternus 1926)
+   Three discs in a row are shown in two alternating pictures: positions 1-2-3, then 2-3-4. With no pause between the
+   pictures people see one disc jump from end to end while two stay still ("element motion"). With a pause of about a
+   quarter of a second they see all three discs move together ("group motion"). The pictures are the same in both
+   cases; only the pause differs.
+
+   Timing and procedure follow Stepper, Moore, Rolke & Hein (2020), Psychonomic Bulletin & Review,
+   https://doi.org/10.3758/s13423-020-01786-9 : each picture 200 ms; pause (ISI) of 0, 10, 20, 40, 80 or 240 ms; the
+   cycle picture-pause-picture-pause repeats until the participant answers; a 300 ms blank before each trial; black
+   discs on a grey screen; disc diameter to centre spacing 1.30 : 1.63; a demonstration of clear element motion (0 ms)
+   and clear group motion (240 ms) before the practice. Their result: "group motion" on 6.11% of trials at 0 ms and
+   96.19% at 240 ms (N = 24, 36 trials per ISI).
+
+   Not from that paper: (1) the classic horizontal display with three discs per picture (theirs was vertical, two discs
+   per picture, on a patterned background, which they needed for a size illusion); (2) the short default version with
+   only the two extreme pauses; (3) the keys (S for slide, J for jump), the wording, the keyboard check, the 15 s limit and the rule that
+   an answer counts only once both pictures have been shown.
+
+   Every key below can be set from the address, e.g. index.html?preset=paper  or  ?isis=0,40,240&reps=12
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'short',                // 'short' = two pauses (0 and 240 ms), 32 trials, under 2 minutes | 'paper' = six pauses x 36 trials
+  isis: [0, 240],                 // pauses between the two pictures, ms
+  reps: 16,                       // trials per pause
+  blockSize: 0,                   // trials per block (0 = one block)
+  practice: 4,                    // practice trials (drawn evenly from the shortest and longest pause)
+  frameMs: 200,                   // each picture stays this long
+  preBlankMs: 300,                // blank before the first picture
+  timeoutMs: 15000,               // trial ends without an answer after this
+  itiMs: 600,                     // blank after the answer
+  demo: true,                     // show the two demonstrations before the practice
+  demoMs: 5000,                   // length of each demonstration
+  keyElement: 'j',                // J for "jump": one disc jumps
+  keyGroup: 's',                  // S for "slide": all three slide together
+  debug: false,
+  showSummary: false,
+  dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false,
+};
+const PRESETS = { short: {}, paper: { isis: [0, 10, 20, 40, 80, 240], reps: 36, blockSize: 36, practice: 18 } };
+
+const url = new URLSearchParams(location.search);
+const presetName = PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset;
+const cfg = Object.assign({}, DEFAULTS, PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').map(Number).filter(x => !isNaN(x));
+  else if (typeof d === 'number') cfg[k] = Number(v);
+  else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true');
+  else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+cfg.keyElement = cfg.keyElement.toLowerCase(); cfg.keyGroup = cfg.keyGroup.toLowerCase();
+cfg.isis = [...new Set(cfg.isis)].sort((a, b) => a - b);
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+/* ---------------- helpers ---------------- */
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const keyName = k => k.toUpperCase();
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- display (canvas) ----------------
+   Four possible positions in a row. Picture A fills positions 0,1,2; picture B fills 1,2,3. Nothing in the page's
+   element tree says which picture is on screen or how long the pause is. */
+const BW = 700, BH = 260, DIAM = 52, STEP = 65;            // 52 : 65 = 1.30 : 1.63
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 32) / BW, (innerHeight - 200) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function draw(pic) {                                       // pic: 'A' | 'B' | null (blank)
+  ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, BW, BH);
+  if (!pic) return;
+  ctx.fillStyle = '#000000';
+  for (const i of (pic === 'A' ? [0, 1, 2] : [1, 2, 3])) { ctx.beginPath(); ctx.arc(BW / 2 + (i - 1.5) * STEP, BH / 2, DIAM / 2, 0, Math.PI * 2); ctx.fill(); }
+}
+/* Which picture is on screen t ms after the first picture came on. One cycle = picture, pause, other picture, pause. */
+function phaseAt(t, isi, first) {
+  const period = 2 * (cfg.frameMs + isi), u = ((t % period) + period) % period, other = first === 'A' ? 'B' : 'A';
+  if (u < cfg.frameMs) return first;
+  if (u < cfg.frameMs + isi) return null;
+  if (u < 2 * cfg.frameMs + isi) return other;
+  return null;
+}
+if (url.get('frame')) { sizeCanvas(); $('#hud').style.display = 'none'; draw(url.get('frame') === 'blank' ? null : url.get('frame')); return; }
+
+/* ---------------- keyboard ----------------
+   Shortcut extensions (Vimium and others) take single letters such as F and J before a page sees them, but step aside
+   while a text field has the focus. So an invisible text field keeps the focus during the task. */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let presses = [], listening = false, otherKeys = 0, bothShown = false, answered = false;
+const MODIFIERS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'PrintScreen', 'OS'];
+const dbgLines = [];
+function dbg(line) { if (!cfg.debug) return; dbgLines.push(line); while (dbgLines.length > 5) dbgLines.shift(); const d = $('#dbg'); d.style.display = 'block'; d.textContent = dbgLines.join('\n'); }
+addEventListener('keydown', e => {
+  if (MODIFIERS.includes(e.key)) return;
+  const byCode = c => c === 'Key' + cfg.keyElement.toUpperCase() ? cfg.keyElement : c === 'Key' + cfg.keyGroup.toUpperCase() ? cfg.keyGroup : null;
+  const ch = (e.key || '').toLowerCase();
+  const k = byCode(e.code || '') || (ch === cfg.keyElement || ch === cfg.keyGroup ? ch : null), name = k ? k.toUpperCase() : `key "${e.key}"`;
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); dbg(`${name}: received by the keyboard check`); w.resolve(); } return; }
+  if (!listening) { dbg(`${name}: ignored, no trial is running`); return; }
+  if (e.repeat) { dbg(`${name}: ignored, the key is being held down`); return; }
+  if (!k) { otherKeys++; dbg(`${name}: not an answer key`); return; }
+  dbg(`${name}: ` + (answered ? 'ignored, this trial already has an answer' : bothShown ? 'ACCEPTED as the answer' : 'too early, both pictures have not been shown yet'));
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true }); e.preventDefault();   // isTrusted is false for keys made by a script in the page
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+/* ---------------- screens ---------------- */
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(1100); fb.style.display = 'none'; }
+const TXT = { element: 'one disc jumps', group: 'all three slide together' };
+const keysHud = pressed => {
+  const K = (k, p) => `<span class="key${pressed === p ? ' pressed' : ''}">${keyName(k)}</span>`;
+  return `${K(cfg.keyGroup, 'group')} = ${TXT.group} &nbsp;&nbsp;&nbsp; ${K(cfg.keyElement, 'element')} = ${TXT.element}`;
+};
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const key of [cfg.keyGroup, cfg.keyElement]) {
+    const name = keyName(key), t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML =
+      `<b>This page is not receiving the ${name} key.</b><br>1. Click once on this page and press ${name} again.<br>
+       2. If that does not help, a browser extension is capturing the key (keyboard-shortcut extensions such as Vimium do this).
+       Open this page in a private (incognito) window, or switch that extension off for this page, and start again.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(450);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* a labelled demonstration: the display simply runs for a few seconds, nothing to press */
+async function playDemo(isi, text) {
+  $('#label').textContent = text; $('#keys').innerHTML = ''; $('#tn').textContent = 'Example: just watch';
+  let ts = await nextFrame(); const t0 = ts + 400;
+  while (ts - t0 < cfg.demoMs) { const t = ts - t0; draw(t < 0 ? null : phaseAt(t, isi, 'A')); ts = await nextFrame(); }
+  draw(null); $('#label').textContent = ''; $('#tn').textContent = ''; await sleep(500);
+}
+
+/* ---------------- one trial ---------------- */
+const data = [];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true);
+  $('#keys').innerHTML = keysHud(null); $('#tn').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  presses = []; otherKeys = 0; bothShown = false; answered = false; hiddenFlag = document.hidden; blurFlag = false;
+  draw(null);
+  let ts = await nextFrame(); const tPre = ts;
+  while (ts - tPre < cfg.preBlankMs - FRAME / 2) ts = await nextFrame();
+  listening = true;
+  const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, shownPrev = undefined;
+  let firstOff = null, secondOn = null, secondOff = null, cycles = 0;
+  while (true) {
+    const t = ts - t0 + FRAME / 2, pic = phaseAt(t, tr.isi, tr.first);      // + half a frame: switch on the frame nearest to the planned time
+    if (pic !== shownPrev) {                                                  // log the real times of the first transitions
+      draw(pic);
+      if (firstOff === null && shownPrev === tr.first) firstOff = ts - t0;
+      if (secondOn === null && pic && pic !== tr.first) { secondOn = ts - t0; bothShown = true; }
+      else if (secondOn !== null && secondOff === null && shownPrev && shownPrev !== tr.first) secondOff = ts - t0;
+      if (pic === tr.first && shownPrev !== undefined) cycles++;
+      shownPrev = pic;
+    }
+    while (seen < presses.length) {
+      const p = presses[seen++];
+      if (secondOn === null || p.t < t0 + secondOn) early++;                 // an answer before both pictures have been shown cannot be about the motion
+      else if (!response) { response = p; answered = true; }
+    }
+    if (response || ts - t0 > cfg.timeoutMs) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  listening = false;
+  const percept = response ? (response.key === cfg.keyElement ? 'element' : 'group') : null;
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, block: tr.block, trial: tr.trial, index: tr.index,
+    isi_ms: tr.isi, first_picture: tr.first,
+    response: response ? keyName(response.key) : null, percept, said_group: response ? percept === 'group' : null,
+    rt_ms: response ? Math.round((response.t - t0) * 10) / 10 : null,
+    rt_from_second_picture_ms: response ? Math.round((response.t - t0 - secondOn) * 10) / 10 : null,
+    missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
+    cycles_seen: cycles + 1,
+    picture_ms_actual: firstOff === null ? null : Math.round(firstOff * 10) / 10,
+    isi_ms_actual: (firstOff === null || secondOn === null) ? null : Math.round((secondOn - firstOff) * 10) / 10,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('ternus_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (response) { $('#keys').innerHTML = keysHud(percept); await sleep(250); }
+  draw(null); $('#keys').innerHTML = ''; $('#tn').textContent = '';
+  if (!response) await warn(otherKeys > 0 ? `Use the ${keyName(cfg.keyElement)} and ${keyName(cfg.keyGroup)} keys` : (early > 0 ? 'Too early: watch the discs first, then answer' : 'No key press received'));
+  await sleep(cfg.itiMs);
+}
+
+/* ---------------- trial list ---------------- */
+function makeSession() {
+  const mk = (isi, i) => ({ isi, first: i % 2 ? 'A' : 'B' });
+  const lo = cfg.isis[0], hi = cfg.isis[cfg.isis.length - 1];
+  const practice = shuffle(Array.from({ length: cfg.practice }, (_, i) => mk(i % 2 ? hi : lo, i >> 1)));
+  let test = [];
+  const per = cfg.blockSize > 0 ? cfg.blockSize : cfg.isis.length * cfg.reps, nBlocks = Math.ceil(cfg.isis.length * cfg.reps / per);
+  const all = shuffle(cfg.isis.flatMap(isi => Array.from({ length: cfg.reps }, (_, i) => mk(isi, i))));
+  if (cfg.blockSize > 0 && (cfg.reps * cfg.isis.length) % cfg.blockSize === 0 && cfg.blockSize % cfg.isis.length === 0) {
+    // every block holds each pause equally often (as in the paper: 6 blocks of 36 = 6 trials per pause per block)
+    const pools = {}; for (const isi of cfg.isis) pools[isi] = shuffle(all.filter(t => t.isi === isi));
+    for (let b = 0; b < nBlocks; b++) test.push(...shuffle(cfg.isis.flatMap(isi => pools[isi].splice(0, cfg.blockSize / cfg.isis.length))).map(t => Object.assign(t, { block: b + 1 })));
+  } else test = all.map((t, i) => Object.assign(t, { block: Math.floor(i / per) + 1 }));
+  let i = 0;
+  practice.forEach((t, k) => Object.assign(t, { phase: 'practice', block: 0, trial: k + 1, index: ++i }));
+  test.forEach((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  return { practice, test, nBlocks };
+}
+
+/* ---------------- session, summary, saving ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'ternus', start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function summary() {
+  const test = data.filter(d => d.phase === 'test'), ans = test.filter(d => !d.missed);
+  const byIsi = cfg.isis.map(isi => { const a = ans.filter(d => d.isi_ms === isi); return { isi, n: a.length, pct_group: a.length ? 100 * a.filter(d => d.said_group).length / a.length : null }; });
+  const lo = byIsi[0], hi = byIsi[byIsi.length - 1];
+  return { nTrials: test.length, answered: ans.length, missed: test.length - ans.length, accuracy: null, by_isi: byIsi,
+    pct_group_shortest: lo.pct_group, pct_group_longest: hi.pct_group, effect_points: (lo.pct_group === null || hi.pct_group === null) ? null : hi.pct_group - lo.pct_group,
+    median_rt_ms: (() => { const r = ans.map(d => d.rt_ms).sort((a, b) => a - b); return r.length ? r[r.length >> 1] : null; })(),
+    early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+/* ---------------- main ---------------- */
+async function main() {
+  sizeCanvas(); draw(null);
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  const { practice, test, nBlocks } = makeSession();
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 3.2 + (cfg.demo ? 20 : 0) + 30) / 60));
+  await showText(`<h1>Moving discs</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keyboard.</p><p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < 520 || innerHeight < 420) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+  const E = `<span class="key">${keyName(cfg.keyElement)}</span>`, G = `<span class="key">${keyName(cfg.keyGroup)}</span>`;
+  await showText(`<h1>Instructions</h1>
+    <p>You will see three black discs that seem to move back and forth. The movement can look like one of two things:</p>
+    <p><b>One disc jumps.</b> Two discs stay where they are, and one disc jumps from one end of the row to the other.</p>
+    <p><b>All three slide together.</b> The whole row of three discs slides sideways and back, as one group.</p>
+    <p>Press ${E} for <b>jump</b>: ${TXT.element}. Press ${G} for <b>slide</b>: ${TXT.group}.</p>
+    <p>There is no right or wrong answer. Say what it looks like to you. The discs keep moving until you answer.</p>`);
+  session.env.key_check = await keyCheck();
+  if (cfg.demo) {
+    await showText(`<h1>Two examples</h1><p>First an example of each. Just watch; there is nothing to press.</p>`, 'Watch');
+    await playDemo(cfg.isis[0], `Example of "${TXT.element}"`);
+    await playDemo(cfg.isis[cfg.isis.length - 1], `Example of "${TXT.group}"`);
+  }
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. ${keysHud(null)}</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials${nBlocks > 1 ? ' in ' + nBlocks + ' parts' : ''}.</p>`, 'Start');
+  }
+  let block = test[0].block;
+  for (const tr of test) {
+    if (tr.block !== block) { await showText(`<h1>Break</h1><p>Part ${block} of ${nBlocks} finished. Continue when you are ready.</p>`); block = tr.block; }
+    await runTrial(tr, test.length);
+  }
+  holdKeys(false); session.end = new Date().toISOString();
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('ternus_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-');
+  if (cfg.autoDownload) download(`ternus_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const table = cfg.showSummary ? `<table><tr><th>Pause between the pictures</th><th>You said "${TXT.group}"</th><th>People in the paper</th></tr>
+    ${s.by_isi.map(r => `<tr><td>${r.isi} ms</td><td>${r.pct_group === null ? 'n/a' : r.pct_group.toFixed(0) + '%'} (${r.n})</td><td>${r.isi === 0 ? '6%' : r.isi === 240 ? '96%' : ''}</td></tr>`).join('')}</table>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${s.nTrials} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`ternus_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`ternus_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__ternusRecord = record;
+}
+addEventListener('resize', () => { if (!listening) { sizeCanvas(); draw(null); } });
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>

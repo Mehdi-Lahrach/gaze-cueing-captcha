@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find the odd shape</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #bbb; margin-top: 8px; min-height: 30px; width: 480px; }
+  #fb { position: fixed; left: 0; right: 0; top: 5%; text-align: center; font-size: 26px; font-weight: 600; color: #fff; display: none; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   DISTRACTOR CAPTURE BY MOTION ONSET
+   After Nair, Ma & Abrams (2026), "Avoidance of capture by motion onset", Attention, Perception & Psychophysics,
+   Experiment 1. https://doi.org/10.3758/s13414-026-03232-9  (data: https://osf.io/uhz76)
+
+   Six grey shapes sit on a circle around a cross. Five are the same and one is different (one diamond among hexagons,
+   or one hexagon among diamonds). Each shape has a small black dot left or right of its centre. The participant
+   finds the odd shape and presses the left or right arrow for the side of ITS dot, fast and accurately.
+   On half of the trials one of the five ordinary shapes starts to spin at the moment the shapes appear. It is never
+   the odd one, and participants are told to ignore it. They are slower anyway.
+   Their result (N = 24, 192 trials): 1,057 ms with the spinning shape, 998 ms without, t(23) = 4.57;
+   accuracy 92.5% against 94.6%.
+
+   Copied: black background; white cross (0.7 deg); six positions on a circle of radius 3 deg; placeholders made of a
+   diamond (1.3 x 1.3 deg) on top of a hexagon (inside a 1.6 deg circle) for 2 s; the display is revealed by removing
+   one of the two shapes at each position; all shapes the same grey; a black dot (0.2 deg) 0.5 deg left or right of
+   centre; the spinning shape turns clockwise at one revolution per second from the reveal and its dot stays still;
+   target shape x dot side x distractor present/absent balanced, order random; target position random; left and
+   right arrow keys.
+   Here one degree is 40 px (a laptop at about arm's length).
+
+   Not from the paper: the short default (32 trials; the paper ran 16 practice + 192), the dots appearing only at the
+   reveal, feedback on practice trials, the 3 s answer limit, the 500 ms pause between trials, the wording, and the
+   keyboard check.
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'short',                // 'short' = 32 trials + 8 practice | 'paper' = 192 trials in two blocks + 16 practice
+  reps: 4,                        // trials per cell (2 target shapes x 2 dot sides x 2 distractor conditions = 8 cells)
+  blocks: 1, practice: 8,
+  previewMs: 2000, timeoutMs: 3000, itiMs: 500, revPerSec: 1,
+  debug: false, showSummary: false,
+  dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false,
+};
+const PRESETS = { short: {}, paper: { reps: 24, blocks: 2, practice: 16 } };
+const url = new URLSearchParams(location.search);
+const presetName = PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset;
+const cfg = Object.assign({}, DEFAULTS, PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- display (canvas) ---------------- */
+const BW = 480, BH = 480, PPD = 40, R = 3 * PPD, GREY = '#8a8a8a';
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let DPR = 1;
+function sizeCanvas() { DPR = window.devicePixelRatio || 1; canvas.style.width = BW + 'px'; canvas.style.height = BH + 'px'; canvas.width = Math.round(BW * DPR); canvas.height = Math.round(BH * DPR); }
+const posOf = i => { const a = (-90 + 60 * i) * Math.PI / 180; return [BW / 2 + R * Math.cos(a), BH / 2 + R * Math.sin(a)]; };   // position 0 at the top, then clockwise
+function poly(x, y, pts, angle) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(angle || 0); ctx.beginPath(); pts.forEach(([px, py], i) => i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)); ctx.closePath(); ctx.fill(); ctx.restore();
+}
+const DIAMOND = (() => { const h = 1.3 * PPD / Math.SQRT2; return [[0, -h], [h, 0], [0, h], [-h, 0]]; })();        // a square of side 1.3 deg standing on a corner
+const HEXAGON = (() => { const r = 1.6 * PPD / 2; return Array.from({ length: 6 }, (_, k) => [r * Math.cos(Math.PI / 3 * k), r * Math.sin(Math.PI / 3 * k)]); })();   // inside a 1.6 deg circle
+function cross() { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; const h = 0.35 * PPD; ctx.beginPath(); ctx.moveTo(BW / 2 - h, BH / 2); ctx.lineTo(BW / 2 + h, BH / 2); ctx.moveTo(BW / 2, BH / 2 - h); ctx.lineTo(BW / 2, BH / 2 + h); ctx.stroke(); }
+/* tr null: blank. t < 0 (or null): placeholders. t >= 0: the search display, t ms after the reveal. */
+function draw(tr, t) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, BW, BH);
+  if (!tr) return;
+  cross();
+  for (let i = 0; i < 6; i++) {
+    const [x, y] = posOf(i); ctx.fillStyle = GREY;
+    if (t === null || t < 0) { poly(x, y, HEXAGON); poly(x, y, DIAMOND); continue; }
+    const shape = i === tr.targetPos ? tr.targetShape : (tr.targetShape === 'diamond' ? 'hexagon' : 'diamond');
+    const spin = tr.distractor && i === tr.distractorPos ? 2 * Math.PI * cfg.revPerSec * t / 1000 : 0;       // clockwise on screen
+    poly(x, y, shape === 'diamond' ? DIAMOND : HEXAGON, spin);
+    ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(x + (tr.dots[i] === 'left' ? -1 : 1) * 0.5 * PPD, y, 0.1 * PPD, 0, Math.PI * 2); ctx.fill();   // the dot does not turn
+  }
+}
+function mkTrial(targetShape, dotSide, distractor) {
+  const targetPos = Math.floor(Math.random() * 6), dots = Array.from({ length: 6 }, () => Math.random() < 0.5 ? 'left' : 'right'); dots[targetPos] = dotSide;
+  const others = [0, 1, 2, 3, 4, 5].filter(i => i !== targetPos);
+  return { targetShape, dotSide, distractor, targetPos, dots, distractorPos: distractor ? others[Math.floor(Math.random() * 5)] : null };
+}
+if (url.get('frame')) {                     // still picture: ?frame=1&t=300&distractor=1  (t=-1 shows the placeholders)
+  sizeCanvas(); $('#hud').style.display = 'none';
+  const tr = mkTrial(url.get('shape') || 'diamond', 'left', url.get('distractor') === '1'); tr.targetPos = 1; tr.dots[1] = 'left'; if (tr.distractor) tr.distractorPos = 4;
+  draw(tr, Number(url.get('t') || 0)); return;
+}
+
+/* ---------------- keyboard ---------------- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let presses = [], listening = false, otherKeys = 0;
+const sideOf = e => (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') ? 'left' : (e.code === 'ArrowRight' || e.key === 'ArrowRight') ? 'right' : null;
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = sideOf(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (k) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (!k) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 900) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+const keysHud = pressed => `<span class="key${pressed === 'left' ? ' pressed' : ''}">&larr;</span> dot on the left &nbsp;&nbsp; <span class="key${pressed === 'right' ? ' pressed' : ''}">&rarr;</span> dot on the right`;
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of [['left', 'left arrow'], ['right', 'right arrow']]) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(450);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---------------- one trial ---------------- */
+const data = [];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); $('#keys').innerHTML = keysHud(null); $('#tn').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  presses = []; otherKeys = 0; hiddenFlag = document.hidden; blurFlag = false; listening = true;
+  let ts = await nextFrame(); const tStart = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, reveal = null;
+  while (true) {
+    const t = ts - tStart;
+    if (reveal === null && t >= cfg.previewMs - FRAME / 2) reveal = ts;            // the frame on which the search display appears
+    draw(tr, reveal === null ? -1 : ts - reveal);
+    while (seen < presses.length) { const p = presses[seen++]; if (reveal === null || p.t < reveal) early++; else if (!response) response = p; }
+    if (response || (reveal !== null && ts - reveal > cfg.timeoutMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  listening = false;
+  const side = response ? response.key : null, rt = response ? Math.round((response.t - reveal) * 10) / 10 : null;
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, block: tr.block, trial: tr.trial, index: tr.index,
+    distractor: tr.distractor, target_shape: tr.targetShape, target_position: tr.targetPos, distractor_position: tr.distractorPos,
+    distractor_distance: tr.distractor ? Math.min((tr.distractorPos - tr.targetPos + 6) % 6, (tr.targetPos - tr.distractorPos + 6) % 6) : null,
+    dot_side: tr.dotSide, distractor_dot_side: tr.distractor ? tr.dots[tr.distractorPos] : null,
+    response: side, correct: response ? side === tr.dotSide : false, rt_ms: rt, missed: !response, early_presses: early, other_keys: otherKeys,
+    key_trusted: response ? response.trusted : null, preview_ms_actual: Math.round((reveal - tStart) * 10) / 10,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('search_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (response) { $('#keys').innerHTML = keysHud(side); await sleep(150); }
+  draw(null); $('#keys').innerHTML = ''; $('#tn').textContent = '';
+  if (!response) await warn(early > 0 ? 'Too early: wait until the shapes change' : 'Too slow');
+  else if (tr.phase === 'practice' && !rec.correct) await warn('Wrong side: look at the dot in the odd shape');
+  await sleep(cfg.itiMs);
+}
+
+/* ---------------- session ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'distractor-capture', start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, key_check: null } };
+function summary() {
+  const test = data.filter(d => d.phase === 'test'), mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, med = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+  const cell = present => { const a = test.filter(d => d.distractor === present), ok = a.filter(d => d.correct).map(d => d.rt_ms);
+    return { n: a.length, accuracy_pct: a.length ? 100 * a.filter(d => d.correct).length / a.length : null, mean_rt_ms: mean(ok), median_rt_ms: med(ok) }; };
+  const P = cell(true), A = cell(false);
+  return { nTrials: test.length, accuracy: test.length ? test.filter(d => d.correct).length / test.length : null, distractor_present: P, distractor_absent: A,
+    capture_effect_ms: (P.mean_rt_ms === null || A.mean_rt_ms === null) ? null : P.mean_rt_ms - A.mean_rt_ms,
+    missed: test.filter(d => d.missed).length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+async function main() {
+  sizeCanvas(); draw(null);
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  const cells = () => ['diamond', 'hexagon'].flatMap(s => ['left', 'right'].flatMap(d => [true, false].map(x => [s, d, x])));
+  let i = 0;
+  const practice = shuffle(Array.from({ length: cfg.practice }, (_, k) => cells()[k % 8])).map(([s, d, x], k) => Object.assign(mkTrial(s, d, x), { phase: 'practice', block: 0, trial: k + 1, index: ++i }));
+  const perBlock = 8 * cfg.reps / cfg.blocks, test = [];
+  for (let b = 1; b <= cfg.blocks; b++) test.push(...shuffle(Array.from({ length: perBlock }, (_, k) => cells()[k % 8])).map(([s, d, x]) => Object.assign(mkTrial(s, d, x), { phase: 'test', block: b })));
+  test.forEach((t, k) => { t.trial = k + 1; t.index = ++i; });
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 4 + 40) / 60));
+  await showText(`<h1>Find the odd shape</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the left and right arrow keys.</p><p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  await showText(`<h1>Instructions</h1>
+    <p>Six grey shapes appear in a circle around a small cross. Keep your eyes on the cross to begin with.</p>
+    <p>After two seconds the shapes change: <b>five of them are the same and one is different</b>. The odd one is either a diamond among hexagons, or a hexagon among diamonds.</p>
+    <p>Each shape has a small black dot, a little to the left or to the right of its centre.</p>
+    <p><b>Find the odd shape and say on which side its dot is.</b> Press <span class="key">&larr;</span> if the dot in the odd shape is on the left, and <span class="key">&rarr;</span> if it is on the right. Answer as fast as you can without making mistakes.</p>
+    <p>On some trials <b>one of the shapes starts to spin</b>. The spinning shape is <b>never</b> the odd one. Ignore it.</p>`);
+  session.env.key_check = await keyCheck();
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. You are told when you press the wrong side.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials.</p>`, 'Start');
+  }
+  let block = 1;
+  for (const tr of test) {
+    if (tr.block !== block) { await showText(`<h1>Break</h1><p>Part ${block} of ${cfg.blocks} finished. Continue when you are ready.</p>`); block = tr.block; }
+    await runTrial(tr, test.length);
+  }
+  holdKeys(false); session.end = new Date().toISOString();
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('search_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), f = (x, u) => x === null ? 'n/a' : x.toFixed(0) + u;
+  if (cfg.autoDownload) download(`search_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const table = cfg.showSummary ? `<table><tr><th></th><th>Your average time</th><th>Correct</th><th>People in the paper</th></tr>
+    <tr><td>A shape was spinning</td><td>${f(s.distractor_present.mean_rt_ms, ' ms')}</td><td>${f(s.distractor_present.accuracy_pct, '%')}</td><td>1057 ms, 92.5%</td></tr>
+    <tr><td>Nothing was spinning</td><td>${f(s.distractor_absent.mean_rt_ms, ' ms')}</td><td>${f(s.distractor_absent.accuracy_pct, '%')}</td><td>998 ms, 94.6%</td></tr></table>
+    <p class="muted">Slower with the spinning shape by ${f(s.capture_effect_ms, ' ms')} (paper: 59 ms).</p>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${s.nTrials} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`search_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`search_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__searchRecord = record;
+}
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>

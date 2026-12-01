@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where did the ball stop?</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #bbb; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 5%; text-align: center; font-size: 26px; font-weight: 600; color: #fff; display: none; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   REPRESENTATIONAL MOMENTUM (probe version)
+   A white ball moves along a line and suddenly vanishes. A moment later a ball reappears a little behind, exactly at,
+   or a little ahead of the place where it vanished. The participant says whether the second ball is to the LEFT of,
+   to the RIGHT of, or in the SAME place as where the first one vanished.
+   People remember the vanishing point too far along the direction of motion ("representational momentum", Freyd &
+   Finke 1984; Hubbard & Bharucha 1988). So a ball that reappears slightly AHEAD is often called "same place", and a
+   ball that reappears exactly at the vanishing point is often called "behind".
+
+   Design after Yan, Zeng & Liu (2022), Frontiers in Psychology 13:1003661, Experiment 3 (trials without a warning cue).
+   https://doi.org/10.3389/fpsyg.2022.1003661   Their result: the point judged "same" lay about 14 to 15 px ahead of the
+   true vanishing point (N = 28; the search of 25 Nov 2026 noted d = 1.4 to 1.8 against zero).
+
+   Copied: white ball (1.15 deg) on black, moving along a horizontal orange track at 10.43 deg/s, leftward or
+   rightward; a cross at the starting place, then the ball at rest, then motion of unpredictable length, sudden
+   disappearance, a 250 ms empty interval, then the probe; probe positions in steps of 20 px from -40 (behind) to +80
+   (ahead); three answers on the arrow keys: left arrow = probe is to the left, right arrow = to the right, down arrow =
+   same place; fast but correct. One degree is drawn as 36 px (their 19-inch 1280 x 1024 screen at about 60 cm).
+
+   Not from the paper: the short default (five probe positions from -40 to +40, 5 trials each, shorter waits); no
+   warning cues and no catch trials; 6 s answer limit; practice with feedback; the wording; the keyboard check.
+   ===================================================================== */
+const DEFAULTS = {
+  preset: 'short',                // 'short' = offsets -40..+40, 5 each, short waits | 'paper' = offsets -40..+80, 12 each, the paper's waits
+  offsets: [-40, -20, 0, 20, 40], // probe position relative to the vanishing point, px, positive = further along the motion
+  reps: 5, practice: 4,
+  blankMin: 500, blankMax: 800, fixMs: 600, stillMin: 600, stillMax: 800, moveMin: 900, moveMax: 1600,
+  retentionMs: 250, speed: 375, ballPx: 41, timeoutMs: 6000, itiMs: 300,
+  debug: false, showSummary: false,
+  dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false,
+};
+const PRESETS = { short: {}, paper: { offsets: [-40, -20, 0, 20, 40, 60, 80], reps: 12, practice: 6, blankMin: 1600, blankMax: 2200, fixMs: 1000, stillMin: 800, stillMax: 1000, moveMin: 1000, moveMax: 1600 } };
+const url = new URLSearchParams(location.search);
+const presetName = PRESETS[url.get('preset')] ? url.get('preset') : DEFAULTS.preset;
+const cfg = Object.assign({}, DEFAULTS, PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(DEFAULTS)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = DEFAULTS[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').map(Number).filter(x => !isNaN(x));
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---------------- display (canvas): nothing in the page's element tree says where the ball is ---------------- */
+const BW = 960, BH = 260, Y = BH / 2;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function draw(o) {                           // o: { ball: x or null, cross: x or null } ; o null = black screen
+  ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, BW, BH);
+  if (!o) return;
+  ctx.strokeStyle = '#d98a1f'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Y); ctx.lineTo(BW, Y); ctx.stroke();      // the track
+  if (o.cross !== null && o.cross !== undefined) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(o.cross - 9, Y); ctx.lineTo(o.cross + 9, Y); ctx.moveTo(o.cross, Y - 9); ctx.lineTo(o.cross, Y + 9); ctx.stroke(); }
+  if (o.ball !== null && o.ball !== undefined) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(o.ball, Y, cfg.ballPx / 2, 0, Math.PI * 2); ctx.fill(); }
+}
+if (url.get('frame')) { sizeCanvas(); $('#hud').style.display = 'none'; draw({ ball: Number(url.get('x') || 480), cross: null }); return; }
+
+/* ---------------- keyboard ---------------- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+let presses = [], listening = false, otherKeys = 0;
+const arrowOf = e => { const c = e.code || e.key; return c === 'ArrowLeft' ? 'left' : c === 'ArrowRight' ? 'right' : c === 'ArrowDown' ? 'down' : null; };
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = arrowOf(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (k) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (!k) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+const keysHud = pressed => { const K = (sym, k) => `<span class="key${pressed === k ? ' pressed' : ''}">${sym}</span>`;
+  return `${K('&larr;', 'left')} to the left &nbsp;&nbsp; ${K('&darr;', 'down')} same place &nbsp;&nbsp; ${K('&rarr;', 'right')} to the right`; };
+async function keyCheck() {
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of [['left', 'left arrow'], ['down', 'down arrow'], ['right', 'right arrow']]) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---------------- one trial ---------------- */
+function mkTrial(offset, k) {
+  const dir = k % 2 ? 1 : -1, moveMs = rnd(cfg.moveMin, cfg.moveMax), dist = cfg.speed * moveMs / 1000;
+  const lo = 70, hi = BW - 70 - dist - 100;                                   // room for the path and for a probe up to 100 px ahead
+  const startFromEdge = rnd(lo, Math.max(lo + 1, hi));
+  const start = dir > 0 ? startFromEdge : BW - startFromEdge, vanish = start + dir * dist;
+  return { offset, dir, moveMs, start, vanish, probe: vanish + dir * offset, blankMs: rnd(cfg.blankMin, cfg.blankMax), stillMs: rnd(cfg.stillMin, cfg.stillMax) };
+}
+const data = [];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); $('#keys').innerHTML = ''; $('#tn').textContent = `Trial ${tr.trial} of ${nInPhase}`;
+  presses = []; otherKeys = 0; hiddenFlag = document.hidden; blurFlag = false; listening = true;
+  const T1 = tr.blankMs, T2 = T1 + cfg.fixMs, T3 = T2 + tr.stillMs, T4 = T3 + tr.moveMs, T5 = T4 + cfg.retentionMs;     // cross, ball at rest, motion, gone, probe
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, lastX = null, probeX = tr.probe, tVanish = null, tProbe = null;
+  while (true) {
+    const t = ts - t0 + FRAME / 2;
+    if (t < T1) draw({});
+    else if (t < T2) draw({ cross: tr.start });
+    else if (t < T3) draw({ ball: tr.start });
+    else if (t < T4) { lastX = tr.start + tr.dir * cfg.speed * (t - FRAME / 2 - T3) / 1000; draw({ ball: lastX }); }
+    else if (t < T5) { if (tVanish === null) { tVanish = ts - t0; probeX = (lastX === null ? tr.vanish : lastX) + tr.dir * tr.offset; } draw({}); }   // the probe is placed relative to the LAST DRAWN position of the ball
+    else { if (tProbe === null) { tProbe = ts - t0; $('#keys').innerHTML = keysHud(null); } draw({ ball: probeX }); }
+    while (seen < presses.length) { const p = presses[seen++]; if (tProbe === null || p.t < t0 + tProbe) early++; else if (!response) response = p; }
+    if (response || (tProbe !== null && ts - t0 - tProbe > cfg.timeoutMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  listening = false;
+  const key = response ? response.key : null;
+  // translate the key into "behind / same / ahead" relative to the direction of motion
+  const judged = !key ? null : key === 'down' ? 'same' : ((key === 'right') === (tr.dir > 0) ? 'ahead' : 'behind');
+  const truth = tr.offset === 0 ? 'same' : tr.offset > 0 ? 'ahead' : 'behind';
+  const rec = {
+    pid: cfg.pid, study: cfg.study, phase: tr.phase, trial: tr.trial, index: tr.index,
+    direction: tr.dir > 0 ? 'rightward' : 'leftward', probe_offset_px: tr.offset, probe_truth: truth,
+    response: key, judged, correct: response ? judged === truth : false, said_same: response ? judged === 'same' : null,
+    rt_ms: response ? Math.round((response.t - t0 - tProbe) * 10) / 10 : null, missed: !response, early_presses: early, other_keys: otherKeys,
+    key_trusted: response ? response.trusted : null,
+    start_x: Math.round(tr.start), vanish_x: lastX === null ? null : Math.round(lastX * 10) / 10, vanish_planned_x: Math.round(tr.vanish * 10) / 10, probe_x: Math.round(probeX * 10) / 10,
+    move_ms_planned: Math.round(tr.moveMs), retention_ms_actual: (tVanish === null || tProbe === null) ? null : Math.round((tProbe - tVanish) * 10) / 10,
+    dropped_frames: drops, tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz,
+  };
+  data.push(rec);
+  try { localStorage.setItem('momentum_' + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+  if (response) { $('#keys').innerHTML = keysHud(key); await sleep(150); }
+  draw(null); $('#keys').innerHTML = ''; $('#tn').textContent = '';
+  if (!response) await warn(early > 0 ? 'Too early: wait for the second ball' : 'Too slow');
+  else if (tr.phase === 'practice') await warn(truth === 'same' ? 'It was in the same place.' : `It was ${Math.abs(tr.offset)} px ${tr.offset > 0 === tr.dir > 0 ? 'to the right' : 'to the left'}.`, 1300);
+  await sleep(cfg.itiMs);
+}
+
+/* ---------------- session ---------------- */
+const session = { pid: cfg.pid, study: cfg.study, task: 'representational-momentum', start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function summary() {
+  const test = data.filter(d => d.phase === 'test'), ans = test.filter(d => !d.missed), pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+  const by = cfg.offsets.map(o => { const a = ans.filter(d => d.probe_offset_px === o); return { offset: o, n: a.length, same_pct: pct(a, d => d.judged === 'same'), ahead_pct: pct(a, d => d.judged === 'ahead'), behind_pct: pct(a, d => d.judged === 'behind') }; });
+  const same = ans.filter(d => d.judged === 'same'), shift = same.length ? same.reduce((s, d) => s + d.probe_offset_px, 0) / same.length : null;     // centre of the positions accepted as "same"
+  const at = o => { const r = by.find(b => b.offset === o); return r ? r.same_pct : null; }, m = Math.min(...cfg.offsets.filter(o => o > 0));
+  return { nTrials: test.length, accuracy: test.length ? test.filter(d => d.correct).length / test.length : null, by_offset: by, forward_shift_px: shift,
+    same_ahead_minus_behind_points: (at(m) === null || at(-m) === null) ? null : at(m) - at(-m),
+    missed: test.length - ans.length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+
+async function main() {
+  sizeCanvas(); draw(null);
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  let i = 0;
+  const practice = shuffle(Array.from({ length: cfg.practice }, (_, k) => mkTrial([40, -40, 0, 20, -20, 0][k % 6], k))).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const test = shuffle(cfg.offsets.flatMap((o, oi) => Array.from({ length: cfg.reps }, (_, k) => mkTrial(o, k + oi)))).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const per = (cfg.blankMin + cfg.blankMax) / 2 + cfg.fixMs + (cfg.stillMin + cfg.stillMax) / 2 + (cfg.moveMin + cfg.moveMax) / 2 + 250 + 1200 + cfg.itiMs;
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * per / 1000 + 45) / 60));
+  await showText(`<h1>Where did the ball stop?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the arrow keys.</p><p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < 700 || innerHeight < 380) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+  await showText(`<h1>Instructions</h1>
+    <p>A small cross shows where a white ball will appear. The ball rests for a moment, then <b>moves along the line and suddenly vanishes</b>.</p>
+    <p>A moment later <b>a ball reappears</b>. It is either exactly where the first ball vanished, or a little to the left, or a little to the right.</p>
+    <p><b>Compare the second ball with the place where the first one vanished</b>, and press:</p>
+    <p><span class="key">&larr;</span> if the second ball is <b>to the left</b> of that place,<br>
+       <span class="key">&rarr;</span> if it is <b>to the right</b> of that place,<br>
+       <span class="key">&darr;</span> if it is in <b>the same place</b>.</p>
+    <p>Follow the ball with your eyes. Answer as quickly as you can while staying correct. The differences are small.</p>`);
+  session.env.key_check = await keyCheck();
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each answer you are told where the second ball really was.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be told the answer.</p>`, 'Start');
+  }
+  for (const tr of test) await runTrial(tr, test.length);
+  holdKeys(false); session.end = new Date().toISOString();
+  const s = summary(), record = { session, summary: s, trials: data };
+  try { localStorage.setItem('momentum_' + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), f = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+  if (cfg.autoDownload) download(`momentum_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const where = o => o === 0 ? 'exactly where it vanished' : `${Math.abs(o)} px ${o > 0 ? 'ahead' : 'behind'}`;
+  const table = cfg.showSummary ? `<table><tr><th>The second ball was</th><th>You said "same place"</th><th>You said "ahead"</th><th>You said "behind"</th></tr>
+    ${s.by_offset.map(r => `<tr><td>${where(r.offset)}</td><td>${f(r.same_pct)}</td><td>${f(r.ahead_pct)}</td><td>${f(r.behind_pct)}</td></tr>`).join('')}</table>
+    <p class="muted">"Ahead" means further along the direction the ball was moving. The positions you accepted as "same place" were centred ${s.forward_shift_px === null ? 'n/a' : s.forward_shift_px.toFixed(0) + ' px ahead'} of the true vanishing point (people in the paper: about 14 to 15 px ahead).</p>` : '';
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${table}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${s.nTrials} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(`momentum_${cfg.pid}_${stamp}.csv`, toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(`momentum_${cfg.pid}_${stamp}.json`, JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__momentumRecord = record;
+}
+addEventListener('resize', () => { if (!listening) { sizeCanvas(); draw(null); } });
+main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; });
+})();
+</script>
+</body>
+</html>
