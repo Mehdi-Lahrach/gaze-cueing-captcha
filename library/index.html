@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{margin:0}img,video{max-width:100%}</style>
+<title>Perceptual CAPTCHA task library</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: a lab catalogue. One column of entries; each entry is a stimulus monitor on the left and a spec sheet on the right. */
+  :root {
+    --bg: #f3f5f8; --surface: #ffffff; --ink: #141a24; --muted: #5a6475; --line: #d5dbe5;
+    --accent: #1a5fd0; --accent-ink: #ffffff; --monitor: #0c0f14; --chip: #e7ecf4;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+    --bg: #0f131a; --surface: #171c26; --ink: #e8ecf3; --muted: #9aa5b8; --line: #2a3242;
+    --accent: #6aa3ff; --accent-ink: #0b1220; --monitor: #05070a; --chip: #212938; color-scheme: dark } }
+  :root[data-theme="dark"] {
+    --bg: #0f131a; --surface: #171c26; --ink: #e8ecf3; --muted: #9aa5b8; --line: #2a3242;
+    --accent: #6aa3ff; --accent-ink: #0b1220; --monitor: #05070a; --chip: #212938; color-scheme: dark }
+
+  body { background: var(--bg); color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.55;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 64px; }
+  .wrap { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 40px; }
+  a { color: var(--accent); }
+  a:focus-visible, button:focus-visible, video:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  h1, h2, h3 { margin: 0; text-wrap: balance; line-height: 1.2; }
+  p { margin: 0; }
+  .label { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+
+  header.top { display: flex; flex-direction: column; gap: 14px; }
+  header.top h1 { font-size: clamp(28px, 4.4vw, 40px); font-weight: 600; letter-spacing: -0.01em; }
+  header.top .lead { max-width: 62ch; font-size: 18px; color: var(--ink); }
+  .index { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .index a { display: inline-block; padding: 5px 12px; border-radius: 999px; background: var(--chip); color: var(--ink); text-decoration: none; font-size: 14px; }
+  .index a:hover { background: var(--accent); color: var(--accent-ink); }
+  .index .n { font-family: var(--mono); color: var(--muted); margin-right: 6px; }
+  .index a:hover .n { color: inherit; }
+
+  section.filters { display: flex; flex-direction: column; gap: 14px; }
+  section.filters h2, .tasks > h2 { font-size: 22px; font-weight: 600; }
+  ol.rules { margin: 0; padding: 0; list-style: none; counter-reset: r; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0; border-top: 1px solid var(--line); }
+  ol.rules li { counter-increment: r; padding: 14px 18px 14px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+  ol.rules li::before { content: "F" counter(r); font-family: var(--mono); font-size: 12px; color: var(--accent); letter-spacing: 0.06em; display: block; margin-bottom: 2px; }
+  ol.rules b { font-weight: 600; }
+  ol.rules span { color: var(--muted); font-size: 15px; display: block; }
+
+  .tasks { display: flex; flex-direction: column; gap: 20px; }
+  .tasks-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .tasks-head button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+  .tasks-head button:hover { border-color: var(--accent); }
+
+  article.task { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
+    display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr); scroll-margin-top: 16px; }
+  .monitor { background: var(--monitor); display: flex; flex-direction: column; min-width: 0; }
+  .screen { flex: 1 1 auto; min-height: 220px; display: flex; align-items: center; justify-content: center; padding: 14px; }
+  .screen video { display: block; width: 100%; height: auto; max-height: 380px; object-fit: contain; cursor: pointer; border-radius: 2px; }
+  .monitor figcaption { font-size: 13.5px; line-height: 1.45; color: #aeb7c6; padding: 10px 16px 14px; border-top: 1px solid #222a36; }
+  figure { margin: 0; }
+  .sheet { padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .sheet h3 { font-size: 22px; font-weight: 600; }
+  .sheet h3 .n { font-family: var(--mono); font-size: 14px; font-weight: 400; color: var(--muted); margin-right: 10px; }
+  .sheet .what { max-width: 60ch; }
+  .effect { border-left: 3px solid var(--accent); padding: 2px 0 2px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .effect .value { font-family: var(--mono); font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.3; }
+  .effect p { max-width: 58ch; }
+  dl.facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; font-size: 14.5px; }
+  dl.facts dt { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding-top: 3px; }
+  dl.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .try { align-self: flex-start; display: inline-block; padding: 9px 18px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 500; }
+  .try:hover { filter: brightness(1.08); }
+  .note { font-size: 14.5px; color: var(--muted); }
+  footer { color: var(--muted); font-size: 14px; max-width: 70ch; border-top: 1px solid var(--line); padding-top: 18px; }
+  @media (max-width: 760px) { article.task { grid-template-columns: minmax(0, 1fr); } .sheet { padding: 18px 16px 20px; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <p class="label">Task library · 1 December 2026</p>
+    <h1>Perceptual CAPTCHA task library</h1>
+    <p class="lead">Six browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
+    <ul class="index" aria-label="Tasks">
+      <li><a href="#gaze-cueing"><span class="n">1</span>Gaze cueing</a></li>
+      <li><a href="#occluder-car"><span class="n">2</span>Occluder car</a></li>
+      <li><a href="#ternus"><span class="n">3</span>Ternus display</a></li>
+      <li><a href="#causal-capture"><span class="n">4</span>Causal capture</a></li>
+      <li><a href="#attentional-blink"><span class="n">5</span>Attentional blink</a></li>
+      <li><a href="#momentum"><span class="n">6</span>Representational momentum</a></li>
+    </ul>
+  </header>
+
+  <section class="filters">
+    <h2>Filters</h2>
+    <p>A task enters the library only if it passes all five.</p>
+    <ol class="rules">
+      <li><b>Dynamic</b><span>The display moves or changes over time. A single still picture is not enough.</span></li>
+      <li><b>Two conditions, clear effect</b><span>The same person does both conditions and the difference is large. Small original samples are noted, not excluded.</span></li>
+      <li><b>Humans and agents differ</b><span>There is a visible difference between how people do the task and how an AI agent does it.</span></li>
+      <li><b>Short and simple</b><span>One to two minutes, answered with key presses.</span></li>
+      <li><b>The human sign is involuntary</b><span>People show it even though the instructions ask for the opposite, so an agent has no reason to copy it.</span></li>
+    </ol>
+  </section>
+
+  <section class="tasks">
+    <div class="tasks-head">
+      <h2>Tasks</h2>
+      <button type="button" id="toggle-all" aria-pressed="false">Pause all clips</button>
+    </div>
+
+    <article class="task" id="gaze-cueing">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/gaze.mp4" poster="clips/gaze.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the gaze cueing task"></video></div>
+        <figcaption>First the square appears where the eyes looked. Then the eyes look right and the square appears on the left.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">1</span>Gaze cueing</h3>
+        <p class="what">A drawn face looks left or right, then a square appears on one side. You press as soon as you see the square. The eyes do not predict the side.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">10 to 30 ms faster</span>
+          <p>Humans are faster when the square appears where the face looked. Our 16 students had a median of 60 ms, and 12 of the 16 were faster on that side.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>reaction time</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Friesen and Kingstone (1998), Psychonomic Bulletin and Review. <a href="https://doi.org/10.3758/BF03208827">doi.org/10.3758/BF03208827</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/?preset=study1a&showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="occluder-car">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/car.mp4" poster="clips/car.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the occluder car task"></video></div>
+        <figcaption>The car crosses the gap twice. First the normal ending, then the impossible one: it is found behind the first screen.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">2</span>Occluder car</h3>
+        <p class="what">A toy car drives behind two screens. The screens drop and you press the key for the side where the car is. On a few trials the car turns up where it could not have gone.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">97% correct, then 34 to 58%</span>
+          <p>Humans are 97% correct on normal trials. The first time the car is in an impossible place, only 34 to 58% are correct: they answer where the car should be, not where it is.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>errors on the impossible trial</dd>
+          <dt>Length</dt><dd>about 1 minute (9 trials)</dd>
+          <dt>Paper</dt><dd>Falck, Labouret, Izard, Wertz, Keil and Strickland (2020), Journal of Experimental Psychology: General. <a href="https://doi.org/10.1037/xge0000785">doi.org/10.1037/xge0000785</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/car/?preset=exp3a&showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="ternus">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/ternus.mp4" poster="clips/ternus.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the Ternus display"></video></div>
+        <figcaption>The same two pictures throughout. First with no pause between them, then with a pause of about a quarter of a second.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">3</span>Ternus display</h3>
+        <p class="what">Three discs in a row alternate between two positions. You say whether one disc jumps from end to end or all three slide together. Only the pause between the two pictures changes.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">jump with no pause, slide with a pause</span>
+          <p>With no pause humans see one disc jump. With a pause of about a quarter of a second they see all three slide. In Mehdi's run, "slide" went from 0 of 16 answers to 16 of 16.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>choice of answer</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Stepper, Moore, Rolke and Hein (2020), Psychonomic Bulletin and Review. <a href="https://doi.org/10.3758/s13423-020-01786-9">doi.org/10.3758/s13423-020-01786-9</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/ternus/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="causal-capture">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/capture.mp4" poster="clips/capture.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the causal capture task"></video></div>
+        <figcaption>First the overlap alone. Then the same overlap in the upper row, with a real launch below it at the same moment.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">4</span>Causal capture</h3>
+        <p class="what">One disc moves onto another until they overlap completely, then the second moves away. You say whether it looked like a launch (a hit) or a pass (one sliding over the other). Sometimes a real launch plays just below.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">"launch" 11% alone, 92% with a launch below</span>
+          <p>Alone, humans call the overlap a launch on about 11% of trials. With a real launch below it, they call the same event a launch on about 92% of trials.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>choice of answer</dd>
+          <dt>Length</dt><dd>about 2.5 minutes</dd>
+          <dt>Paper</dt><dd>Scholl and Nakayama (2002), Psychological Science, Experiment 1. <a href="https://perception.yale.edu/papers/02-Scholl-Nakayama-PsychSci.pdf">PDF from the authors</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/capture/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="attentional-blink">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/blink.mp4" poster="clips/blink.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the attentional blink task"></video></div>
+        <figcaption>Real speed: ten letters per second, each on screen for one sixtieth of a second. The white letter is a K and the X comes two letters later.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">5</span>Attentional blink</h3>
+        <p class="what">Letters flash one after another in the same place. One is white, and sometimes a black X follows. You type the white letter, then say whether there was an X.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">X detected 33% early, 70% late</span>
+          <p>Humans who catch the white letter miss an X that comes right after it. They detect it on about 33% of trials when it comes two letters later, and on about 70% when it comes eight letters later.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>misses</dd>
+          <dt>Length</dt><dd>about 3 minutes</dd>
+          <dt>Paper</dt><dd>Raymond, Shapiro and Arnell (1992). Method and numbers from the replication by Grassi, Crotti, Giofre, Boedker and Toffalini (2021), Behavior Research Methods. <a href="https://doi.org/10.3758/s13428-020-01457-6">doi.org/10.3758/s13428-020-01457-6</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/blink/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="momentum">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/momentum.mp4" poster="clips/momentum.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the representational momentum task"></video></div>
+        <figcaption>Here the ball comes back 20 px further along than where it disappeared. People often accept that as the same place.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">6</span>Representational momentum</h3>
+        <p class="what">A ball moves along a line, disappears for a moment and comes back. You say whether it came back in the same place or shifted a little to the left or right.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">14 to 15 px too far forward</span>
+          <p>Humans remember the place where the ball disappeared too far forward, as if it had kept moving. The place they accept as "same" is about 14 to 15 px ahead of the true one.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>choice of answer</dd>
+          <dt>Length</dt><dd>about 4 minutes</dd>
+          <dt>Paper</dt><dd>Yan, Zeng and Liu (2022), Frontiers in Psychology, Experiment 3. <a href="https://doi.org/10.3389/fpsyg.2022.1003661">doi.org/10.3389/fpsyg.2022.1003661</a></dd>
+        </dl>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/momentum/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+  </section>
+
+  <footer>The clips are drawn by the task pages themselves, frame by frame, at the real timing. They show the display only; the real tasks add instructions, a keyboard check and practice. Click a clip to pause it.</footer>
+</div>
+
+<script>
+(() => {
+  const vids = Array.from(document.querySelectorAll('video')), btn = document.getElementById('toggle-all');
+  let paused = false;
+  const apply = () => { vids.forEach(v => { if (paused) v.pause(); else v.play().catch(() => {}); }); btn.textContent = paused ? 'Play all clips' : 'Pause all clips'; btn.setAttribute('aria-pressed', String(paused)); };
+  btn.addEventListener('click', () => { paused = !paused; apply(); });
+  vids.forEach(v => { v.tabIndex = 0;
+    const toggle = () => { if (v.paused) v.play().catch(() => {}); else v.pause(); };
+    v.addEventListener('click', e => { if (!v.controls) toggle(); });
+    v.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(); } }); });
+  apply();
+})();
+</script>
