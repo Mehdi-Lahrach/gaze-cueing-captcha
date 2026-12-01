@@ -111,7 +111,7 @@ function draw(o) {                           // o: { ball: x or null, cross: x o
   if (o.mark !== null && o.mark !== undefined) { ctx.strokeStyle = '#ff4d4d'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(o.mark, Y - 46); ctx.lineTo(o.mark, Y + 46); ctx.stroke(); }     // examples only: where the ball disappeared
   if (o.ball !== null && o.ball !== undefined) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(o.ball, Y, cfg.ballPx / 2, 0, Math.PI * 2); ctx.fill(); }
 }
-if (url.get('frame')) { sizeCanvas(); $('#hud').style.display = 'none'; draw({ ball: Number(url.get('x') || 480), cross: null, mark: url.has('mark') ? Number(url.get('mark')) : null }); return; }
+if (url.get('frame')) { sizeCanvas(); $('#hud').style.display = 'none'; const fq = k => url.has(k) ? Number(url.get(k)) : null; draw({ ball: fq('x'), cross: fq('cross'), mark: fq('mark') }); return; }     // ?frame=1&x=600 (ball) &cross=200 &mark=580; none = the track alone
 
 /* ---------------- keyboard ---------------- */
 const kbd = $('#kbd');
