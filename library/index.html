@@ -79,7 +79,7 @@
   <header class="top">
     <p class="label">Task library · 1 December 2026</p>
     <h1>Perceptual CAPTCHA task library</h1>
-    <p class="lead">Seven browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
+    <p class="lead">Eight browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
     <ul class="index" aria-label="Tasks">
       <li><a href="#gaze-cueing"><span class="n">1</span>Gaze cueing</a></li>
       <li><a href="#occluder-car"><span class="n">2</span>Occluder car</a></li>
@@ -88,6 +88,7 @@
       <li><a href="#attentional-blink"><span class="n">5</span>Attentional blink</a></li>
       <li><a href="#momentum"><span class="n">6</span>Representational momentum</a></li>
       <li><a href="#arrival"><span class="n">7</span>Press when it arrives</a></li>
+      <li><a href="#arrows"><span class="n">8</span>Which way does the arrow point?</a></li>
     </ul>
   </header>
 
@@ -261,6 +262,29 @@
         </dl>
         <p class="note">Our own design. No one has published this task run online, so there is no human baseline for a browser version yet.</p>
         <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/arrival/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="arrows">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/arrows.mp4" poster="clips/arrows.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the arrow task"></video></div>
+        <figcaption>Six trials at real speed. The arrow is on screen for 150 ms. Sometimes it points towards its own side, sometimes away from it.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">8</span>Which way does the arrow point?</h3>
+        <p class="what">An arrow flashes in a box to the left or the right of a cross. You press the key for the direction it points and ignore which box it is in.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">slower and less accurate when side and direction clash</span>
+          <p>Humans are slower when the arrow points away from its own side. In the published four-box version every one of 72 people showed it. In Mehdi’s run of that version: 193 ms slower and 22 points more errors.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>reaction time and errors</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Viviani, Visalli, Finos, Vallesi and Ambrosini (2024), Behavior Research Methods. <a href="https://doi.org/10.3758/s13428-023-02091-8">doi.org/10.3758/s13428-023-02091-8</a></dd>
+        </dl>
+        <p class="note">Showing the arrow for only 150 ms, and using two boxes, are our changes. This brief version has not been run by a person yet.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/arrows/?showSummary=1">Try the task</a>
       </div>
     </article>
   </section>

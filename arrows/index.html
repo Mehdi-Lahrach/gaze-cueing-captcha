@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which way does the arrow point?</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #808080; color: #111111; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #111111; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 4%; text-align: center; font-size: 24px; font-weight: 600; color: #000000; display: none; padding: 0 16px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   BRIEF SPATIAL STROOP (which way does the arrow point?)
+   An arrow flashes in a box to the left or to the right of a central cross. The participant presses the key for the
+   direction the arrow POINTS and ignores which box it is in. When the arrow points away from its own side (an arrow
+   on the left pointing right), people are slower and make more mistakes: where a thing is interferes with what it says.
+
+   Source: Viviani, Visalli, Finos, Vallesi & Ambrosini (2024), A comparison between different variants of the spatial
+   Stroop task, Behavior Research Methods 56, 934-951.  https://doi.org/10.3758/s13428-023-02091-8   (open access;
+   their code and stimuli: https://osf.io/9hsnw). Their "Peripheral" version, run online with 72 people, 36 trials per
+   condition: d = 2.37 and every participant slower on incongruent trials.
+
+   Copied from the paper: a grey screen (128,128,128); a central cross for 500 ms with white boxes of 73 px already
+   in place; a black arrow in one of the boxes; answer within 2000 ms; 500 ms blank between trials; half the trials
+   congruent, every position and direction equally often; speed and accuracy both asked; practice with feedback.
+   The preset "four" is their layout: four boxes at the corners, arrows pointing to the corners, keys E O K D.
+
+   NOT from the paper:
+   - the arrow is shown for only 150 ms and then removed (theirs stayed until the answer). This is our change, made so
+     that the display cannot be studied as a still picture. showMs=0 leaves the arrow on, as in the paper.
+   - the default has two boxes (left, right), arrows pointing left or right, and the left and right arrow keys. It is
+     simpler to explain than four keys, but with two keys the box's side also matches or clashes with the hand that
+     answers, so the effect mixes two kinds of interference. The paper's own numbers are for the four-box version.
+   - 40 trials (20 per condition), 8 practice trials, the keyboard check, sizes scaled to fit a laptop window.
+   ===================================================================== */
+const TASK = { name: 'spatial-stroop', prefix: 'arrows_', folder: 'arrows', title: 'Which way does the arrow point?', BW: 760, BH: 520, page: '#808080', ink: '#111111', fb: '#000000',
+  DEFAULTS: { preset: 'short', mode: 'lr', reps: 10, practice: 8, blockSize: 0, showMs: 150, fixMs: 500, timeoutMs: 2000, itiMs: 500, box: 73, arrow: 50 },
+  PRESETS: { short: {}, four: { mode: 'four', reps: 3, practice: 12 }, paper: { mode: 'four', reps: 3, practice: 12, showMs: 0 } } };
+/* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
+const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
+const url = new URLSearchParams(location.search);
+const presetName = TASK.PRESETS[url.get('preset')] ? url.get('preset') : TASK.DEFAULTS.preset;
+const BASE = Object.assign({}, COMMON, TASK.DEFAULTS);
+const cfg = Object.assign({}, BASE, TASK.PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(BASE)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = BASE[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').filter(x => x !== '').map(x => typeof d[0] === 'number' ? Number(x) : x);
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rand = Math.random;                                    // stimulus randomness; &seed=N makes it repeatable (used for still pictures)
+function seedRandom(n) { let a = n >>> 0; rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+if (cfg.seed) seedRandom(cfg.seed);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + rand() * (b - a);
+const pick = a => a[Math.floor(rand() * a.length)];
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---- display: everything is drawn on one canvas, so the page's element tree never says what is shown ---- */
+const BW = TASK.BW, BH = TASK.BH;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW, (innerHeight - 64) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function pen() { ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); return ctx; }
+function wipe(col) { const c = pen(); c.fillStyle = col || TASK.page; c.fillRect(0, 0, BW, BH); return c; }
+function hud(keysHtml, trialText) { if (keysHtml !== null && keysHtml !== undefined) $('#keys').innerHTML = keysHtml; if (trialText !== null && trialText !== undefined) $('#tn').textContent = trialText; }
+const keyCap = (label, k, pressed) => `<span class="key${pressed === k ? ' pressed' : ''}">${label}</span>`;
+
+/* ---- keyboard: keys are matched by physical position (e.code); an invisible focused text field keeps browser extensions from taking letter keys ---- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+const keyName = e => { const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+  if (c === 'ArrowLeft') return 'left'; if (c === 'ArrowRight') return 'right'; if (c === 'ArrowUp') return 'up'; if (c === 'ArrowDown') return 'down';
+  if (c === 'Enter' || c === 'NumpadEnter') return 'enter'; if (c === 'Backspace') return 'backspace'; if (c === 'Space') return 'space';
+  return (e.key || '').toLowerCase(); };
+let presses = [], listening = false, accept = null, otherKeys = 0;
+function listen(keys) { accept = keys ? new Set(keys) : null; presses = []; otherKeys = 0; listening = true; }
+function awaiting(keys) { if (cfg.qa) document.body.dataset.await = keys ? keys.join(',') : ''; }      // test harness only (&qa=1)
+function unlisten() { listening = false; awaiting(null); }
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = keyName(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (['left', 'right', 'up', 'down', 'backspace'].includes(k)) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (accept && !accept.has(k)) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+function flagsReset() { hiddenFlag = document.hidden; blurFlag = false; }
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+async function keyCheck(list) {                             // list: [[key, label], ...]
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of list) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again. If that does not help, open the page in a private window or switch off browser extensions that use single-key shortcuts.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---- session, saving, end screen ---- */
+const data = [];
+const session = { pid: cfg.pid, study: cfg.study, task: TASK.name, start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function save(rec) {
+  data.push(Object.assign({ pid: cfg.pid, study: cfg.study }, rec, { tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz }));
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+async function boot(introHtml, minW, minH) {
+  sizeCanvas(); wipe();
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  await showText(introHtml + `<p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < minW || innerHeight < minH) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); wipe(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+}
+async function finish(summary, tableHtml) {
+  holdKeys(false); unlisten(); session.end = new Date().toISOString();
+  const record = { session, summary, trials: data };
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), base = `${TASK.prefix}${cfg.pid}_${stamp}`;
+  if (cfg.autoDownload) download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${cfg.showSummary ? tableHtml : ''}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${data.filter(d => d.phase === 'test').length} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(base + '.csv', toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__taskRecord = record;
+}
+const pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
+function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
+/* ===================== end of shared core ===================== */
+const CX = BW / 2, CY = BH / 2;
+// places and directions. angle: degrees clockwise from "pointing right"
+const LAYOUT = cfg.mode === 'four'
+  ? { places: { ul: [-220, -180], ur: [220, -180], lr: [220, 180], ll: [-220, 180] }, angle: { ul: -135, ur: -45, lr: 45, ll: 135 }, keyOf: { ul: 'e', ur: 'o', lr: 'k', ll: 'd' },
+      name: { ul: 'up and left', ur: 'up and right', lr: 'down and right', ll: 'down and left' } }
+  : { places: { left: [-250, 0], right: [250, 0] }, angle: { left: 180, right: 0 }, keyOf: { left: 'left', right: 'right' }, name: { left: 'left', right: 'right' } };
+const IDS = Object.keys(LAYOUT.places), KEYS = IDS.map(k => LAYOUT.keyOf[k]);
+function drawScene(o) {                       // o: { cross, boxes, pos, dir } ; null = empty grey screen
+  const c = wipe(TASK.page); if (!o) return;
+  if (o.boxes) { c.fillStyle = '#ffffff'; for (const k of IDS) { const [dx, dy] = LAYOUT.places[k]; c.fillRect(CX + dx - cfg.box / 2, CY + dy - cfg.box / 2, cfg.box, cfg.box); } }
+  if (o.cross) { c.strokeStyle = '#000000'; c.lineWidth = 2; c.beginPath(); c.moveTo(CX - 15, CY); c.lineTo(CX + 15, CY); c.moveTo(CX, CY - 15); c.lineTo(CX, CY + 15); c.stroke(); }
+  if (o.pos && o.dir) { const [dx, dy] = LAYOUT.places[o.pos], L = cfg.arrow;
+    c.save(); c.translate(CX + dx, CY + dy); c.rotate(LAYOUT.angle[o.dir] * Math.PI / 180); c.fillStyle = '#000000';
+    c.beginPath(); c.moveTo(L / 2, 0); c.lineTo(L * 0.06, -L * 0.34); c.lineTo(L * 0.06, -L * 0.13); c.lineTo(-L / 2, -L * 0.13); c.lineTo(-L / 2, L * 0.13); c.lineTo(L * 0.06, L * 0.13); c.lineTo(L * 0.06, L * 0.34); c.closePath(); c.fill(); c.restore(); }
+}
+if (url.get('frame')) {                      // still picture: ?frame=1&pos=left&dir=right   (&mode=four&pos=ul&dir=lr) ; ?frame=fix ; ?frame=blank
+  sizeCanvas(); $('#hud').style.display = 'none'; const f = url.get('frame');
+  drawScene(f === 'blank' ? null : { cross: true, boxes: true, pos: f === 'fix' ? null : (url.get('pos') || IDS[0]), dir: f === 'fix' ? null : (url.get('dir') || IDS[1]) }); return;
+}
+
+const keysHud = pressed => cfg.mode === 'four'
+  ? `Arrow points: ${keyCap('E', 'e', pressed)} up-left &nbsp; ${keyCap('O', 'o', pressed)} up-right &nbsp; ${keyCap('D', 'd', pressed)} down-left &nbsp; ${keyCap('K', 'k', pressed)} down-right`
+  : `Arrow points: &nbsp; ${keyCap('&larr;', 'left', pressed)} left &nbsp;&nbsp;&nbsp; ${keyCap('&rarr;', 'right', pressed)} right`;
+let prevCongruent = null;
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); hud(keysHud(null), `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen(KEYS);
+  const showF = cfg.showMs > 0 ? Math.max(1, Math.round(cfg.showMs / FRAME)) : Infinity, T1 = cfg.fixMs;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, state = '', tOn = null, tOff = null, shown = 0;
+  while (true) {
+    const el = ts - t0, t = el + FRAME / 2;
+    const want = t < T1 ? 'fix' : (shown < showF && !response ? 'arrow' : 'after');
+    if (want === 'arrow') shown++;
+    if (want !== state) { state = want;
+      if (state === 'fix') drawScene({ cross: true, boxes: true });
+      else if (state === 'arrow') { drawScene({ cross: true, boxes: true, pos: tr.pos, dir: tr.dir }); tOn = el; awaiting(KEYS); }
+      else { drawScene({ cross: true, boxes: true }); if (tOff === null) tOff = el; } }
+    while (seen < presses.length) { const p = presses[seen++]; if (tOn === null || p.t < t0 + tOn) early++; else if (!response) response = p; }
+    if (response || (tOn !== null && el - tOn > cfg.timeoutMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  unlisten();
+  const key = response ? response.key : null, said = key ? IDS.find(k => LAYOUT.keyOf[k] === key) : null, correct = response ? said === tr.dir : false, congruent = tr.pos === tr.dir;
+  save({ phase: tr.phase, trial: tr.trial, index: tr.index, mode: cfg.mode, position: tr.pos, direction: tr.dir, congruent, prev_congruent: prevCongruent,
+    response: key, said, correct, rt_ms: response ? Math.round((response.t - t0 - tOn) * 10) / 10 : null, missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
+    fix_ms_actual: tOn === null ? null : Math.round(tOn * 10) / 10, arrow_frames: shown, arrow_ms_actual: (tOn === null || tOff === null) ? null : Math.round((tOff - tOn) * 10) / 10, dropped_frames: drops });
+  prevCongruent = congruent;
+  if (response) { hud(keysHud(key)); await sleep(120); }
+  drawScene(null); hud('', '');
+  if (!response) await warn(early > 0 ? 'Too early: wait for the arrow' : 'Too slow');
+  else if (tr.phase === 'practice') await warn(correct ? 'Correct' : `Wrong: the arrow pointed ${LAYOUT.name[tr.dir]}`, correct ? 500 : 1300);
+  await sleep(cfg.itiMs);
+}
+
+const med = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+function summary() {
+  const all = data.filter(d => d.phase === 'test'), ans = all.filter(d => !d.missed);
+  const cell = c => { const a = all.filter(d => d.congruent === c), ok = a.filter(d => d.correct); return { n: a.length, correct_pct: pct(a, d => d.correct), mean_rt_ms: mean(ok.map(d => d.rt_ms)), median_rt_ms: med(ok.map(d => d.rt_ms)) }; };
+  const con = cell(true), inc = cell(false);
+  const eff = sel => { const a = ans.filter(d => d.correct && sel(d)), c = mean(a.filter(d => d.congruent).map(d => d.rt_ms)), i = mean(a.filter(d => !d.congruent).map(d => d.rt_ms)); return (c === null || i === null) ? null : i - c; };
+  return { nTrials: all.length, congruent: con, incongruent: inc,
+    effect_ms: (con.mean_rt_ms === null || inc.mean_rt_ms === null) ? null : inc.mean_rt_ms - con.mean_rt_ms,
+    effect_median_ms: (con.median_rt_ms === null || inc.median_rt_ms === null) ? null : inc.median_rt_ms - con.median_rt_ms,
+    effect_after_congruent_ms: eff(d => d.prev_congruent === true), effect_after_incongruent_ms: eff(d => d.prev_congruent === false),
+    error_rt_ms: mean(ans.filter(d => !d.correct).map(d => d.rt_ms)), correct_rt_ms: mean(ans.filter(d => d.correct).map(d => d.rt_ms)),
+    missed: all.length - ans.length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+async function main() {
+  let i = 0; const cells = () => IDS.flatMap(pos => IDS.map(dir => ({ pos, dir })));
+  // half the trials congruent: the congruent cells are repeated so that they are as many as the incongruent ones
+  const balanced = () => { const c = cells(), con = c.filter(x => x.pos === x.dir), inc = c.filter(x => x.pos !== x.dir), out = [...inc]; for (let k = 0; out.length < 2 * inc.length; k++) out.push(con[k % con.length]); return out; };
+  const practice = shuffle(Array.from({ length: Math.ceil(cfg.practice / balanced().length) }, balanced).flat()).slice(0, cfg.practice).map((t, k) => Object.assign({}, t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const reps = cfg.mode === 'four' ? cfg.reps : cfg.reps;
+  const test = shuffle(Array.from({ length: reps }, balanced).flat()).map((t, k) => Object.assign({}, t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * (cfg.fixMs + 650 + cfg.itiMs) / 1000 + 45) / 60));
+  await boot(`<h1>Which way does the arrow point?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with ${cfg.mode === 'four' ? 'the keys E, O, D and K' : 'the left and right arrow keys'}.</p>`, 520, 440);
+  await showText(cfg.mode === 'four' ? `<h1>Instructions</h1>
+    <p><b>Keep your eyes on the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the four white boxes.</p>
+    <p><b>Press the key for the direction the arrow points</b>, whichever box it is in:</p>
+    <p><span class="key">E</span> up and left &nbsp;&nbsp; <span class="key">O</span> up and right<br><span class="key">D</span> down and left &nbsp;&nbsp; <span class="key">K</span> down and right</p>
+    <p>Rest two fingers of each hand on these keys. Answer as fast as you can without making mistakes.</p>` : `<h1>Instructions</h1>
+    <p><b>Keep your eyes on the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the two white boxes.</p>
+    <p><b>Press the key for the direction the arrow points:</b></p>
+    <p><span class="key">&larr;</span> the arrow points <b>left</b><br><span class="key">&rarr;</span> the arrow points <b>right</b></p>
+    <p>It does not matter which box the arrow is in. Answer as fast as you can without making mistakes.</p>`);
+  session.env.key_check = await keyCheck(cfg.mode === 'four' ? [['e', 'E'], ['o', 'O'], ['d', 'D'], ['k', 'K']] : [['left', 'left arrow'], ['right', 'right arrow']]);
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each answer you are told whether it was correct.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be told whether you were correct.</p>`, 'Start');
+  }
+  prevCongruent = null;
+  for (let k = 0; k < test.length; k++) {
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
+    await runTrial(test[k], test.length);
+  }
+  const s = summary(), ms = x => x === null ? 'n/a' : x.toFixed(0) + ' ms';
+  await finish(s, `<table><tr><th>The arrow pointed</th><th>Your time (correct answers)</th><th>Correct</th><th>Trials</th></tr>
+    <tr><td>towards its own side</td><td>${ms(s.congruent.mean_rt_ms)}</td><td>${fmtPct(s.congruent.correct_pct)}</td><td>${s.congruent.n}</td></tr>
+    <tr><td>away from its own side</td><td>${ms(s.incongruent.mean_rt_ms)}</td><td>${fmtPct(s.incongruent.correct_pct)}</td><td>${s.incongruent.n}</td></tr></table>
+    <p>Difference: ${s.effect_ms === null ? 'n/a' : (s.effect_ms > 0 ? '+' : '') + s.effect_ms.toFixed(0) + ' ms'}.</p>
+    <p class="muted">In the published version every one of 72 people was slower when the arrow pointed away from its own side. In that version the arrow stayed on screen and there were four boxes.</p>`);
+}
+start(main);
+})();
+</script>
+</body>
+</html>
