@@ -79,7 +79,7 @@
   <header class="top">
     <p class="label">Task library · 1 December 2026</p>
     <h1>Perceptual CAPTCHA task library</h1>
-    <p class="lead">Six browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
+    <p class="lead">Seven browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
     <ul class="index" aria-label="Tasks">
       <li><a href="#gaze-cueing"><span class="n">1</span>Gaze cueing</a></li>
       <li><a href="#occluder-car"><span class="n">2</span>Occluder car</a></li>
@@ -87,6 +87,7 @@
       <li><a href="#causal-capture"><span class="n">4</span>Causal capture</a></li>
       <li><a href="#attentional-blink"><span class="n">5</span>Attentional blink</a></li>
       <li><a href="#momentum"><span class="n">6</span>Representational momentum</a></li>
+      <li><a href="#arrival"><span class="n">7</span>Press when it arrives</a></li>
     </ul>
   </header>
 
@@ -237,6 +238,29 @@
           <dt>Paper</dt><dd>Yan, Zeng and Liu (2022), Frontiers in Psychology, Experiment 3. <a href="https://doi.org/10.3389/fpsyg.2022.1003661">doi.org/10.3389/fpsyg.2022.1003661</a></dd>
         </dl>
         <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/momentum/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="arrival">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/arrival.mp4" poster="clips/arrival.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the press-when-it-arrives task"></video></div>
+        <figcaption>Four trials with a slow or a fast ball, hidden for about a second. Nothing is shown when the ball reaches the mark: the press has to be timed from memory of its speed.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">7</span>Press when it arrives</h3>
+        <p class="what">A ball rolls along a track and goes behind a wall, keeping the same speed. You press the space bar at the moment the hidden ball reaches a mark on the wall. There is no feedback.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">about 275 ms later for a slow ball</span>
+          <p>For the same hidden time, humans press later for a slow ball than for a fast one (about 275 ms in a lab study), and their presses vary by 100 to 150 ms from one trial to the next. In Mehdi’s run the difference was 103 ms and the spread 175 ms.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>timing of a single key press</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Our own short version, after Baurès, Oberfeld and Hecht (2010), Acta Psychologica. <a href="https://www.staff.uni-mainz.de/oberfeld/downloads/Baures_Oberfeld_Hecht_2010.pdf">PDF from the authors</a></dd>
+        </dl>
+        <p class="note">Our own design. No one has published this task run online, so there is no human baseline for a browser version yet.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/arrival/?showSummary=1">Try the task</a>
       </div>
     </article>
   </section>

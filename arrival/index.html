@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Press when it arrives</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; color: #333333; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #333333; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 4%; text-align: center; font-size: 24px; font-weight: 600; color: #111111; display: none; padding: 0 16px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   PRESS WHEN IT ARRIVES (hidden time-to-arrival, "prediction motion")
+   A ball rolls along a track at a constant speed and goes behind a wall. A mark on the wall shows a place further
+   along. The participant presses the space bar at the moment the hidden ball reaches the mark. No feedback.
+   The sign is in the timing of one key press:
+     1. for the same hidden time, people press later for a slow ball than for a fast one;
+     2. their presses scatter by 100 ms or more from trial to trial, and more when the ball is hidden for longer.
+   A participant with perfect timing shows neither.
+
+   Our own short version of a standard laboratory task. Layout and trial after Baures, Oberfeld & Hecht (2010),
+   Judging the contact-times of multiple objects, Acta Psychologica 134, 363-371, one-object condition:
+   https://www.staff.uni-mainz.de/oberfeld/downloads/Baures_Oberfeld_Hecht_2010.pdf   (N = 12, lab, no feedback).
+   Their result at 1.0 s hidden: about 240 ms late for the slowest ball and about 35 ms early for the fastest (read off
+   their Figure 4), speed effect F(2,22) = 38.54; trial-to-trial SD about 90 to 100 ms at 0.5 s, 125 to 150 ms at 1 s.
+
+   Copied: a ball moving sideways at constant speed on a white background, 800 ms of visible motion, a grey wall, a
+   black vertical arrival line, the ball never reappears, no feedback in the real trials, the space bar, speeds in the
+   ratio 1 : 4 (their 3 and 12 cm/s are about 100 and 400 px/s on their screen), hidden times mixed.
+
+   Not from the paper: hidden times of 0.7, 1.0 and 1.3 s (theirs: 0.5, 1.0, 1.5); 24 trials (theirs: 45, three
+   speeds); both directions of motion; a red ball of 18 px; trials start by themselves after a 500 ms rest; three
+   practice trials at a middle speed where the ball's true place is shown; the keyboard check.
+   ===================================================================== */
+const TASK = { name: 'time-to-arrival', prefix: 'arrival_', folder: 'arrival', title: 'Press when it arrives', BW: 960, BH: 340, page: '#ffffff', ink: '#333333', fb: '#111111',
+  DEFAULTS: { preset: 'short', occlMs: [700, 1000, 1300], speeds: [100, 400], reps: 4, practice: 3, practiceSpeed: 200, blockSize: 0,
+    ballR: 9, visibleMin: 800, visibleMax: 800, leadMs: 500, afterMs: 2500, itiMs: 700, practiceRevealMs: 900 },
+  PRESETS: { short: {}, baures: { occlMs: [500, 1000, 1500], speeds: [100, 200, 400], reps: 5, practice: 0 } } };
+/* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
+const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
+const url = new URLSearchParams(location.search);
+const presetName = TASK.PRESETS[url.get('preset')] ? url.get('preset') : TASK.DEFAULTS.preset;
+const BASE = Object.assign({}, COMMON, TASK.DEFAULTS);
+const cfg = Object.assign({}, BASE, TASK.PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(BASE)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = BASE[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').filter(x => x !== '').map(x => typeof d[0] === 'number' ? Number(x) : x);
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rand = Math.random;                                    // stimulus randomness; &seed=N makes it repeatable (used for still pictures)
+function seedRandom(n) { let a = n >>> 0; rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+if (cfg.seed) seedRandom(cfg.seed);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + rand() * (b - a);
+const pick = a => a[Math.floor(rand() * a.length)];
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---- display: everything is drawn on one canvas, so the page's element tree never says what is shown ---- */
+const BW = TASK.BW, BH = TASK.BH;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW, (innerHeight - 64) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function pen() { ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); return ctx; }
+function wipe(col) { const c = pen(); c.fillStyle = col || TASK.page; c.fillRect(0, 0, BW, BH); return c; }
+function hud(keysHtml, trialText) { if (keysHtml !== null && keysHtml !== undefined) $('#keys').innerHTML = keysHtml; if (trialText !== null && trialText !== undefined) $('#tn').textContent = trialText; }
+const keyCap = (label, k, pressed) => `<span class="key${pressed === k ? ' pressed' : ''}">${label}</span>`;
+
+/* ---- keyboard: keys are matched by physical position (e.code); an invisible focused text field keeps browser extensions from taking letter keys ---- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+const keyName = e => { const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+  if (c === 'ArrowLeft') return 'left'; if (c === 'ArrowRight') return 'right'; if (c === 'ArrowUp') return 'up'; if (c === 'ArrowDown') return 'down';
+  if (c === 'Enter' || c === 'NumpadEnter') return 'enter'; if (c === 'Backspace') return 'backspace'; if (c === 'Space') return 'space';
+  return (e.key || '').toLowerCase(); };
+let presses = [], listening = false, accept = null, otherKeys = 0;
+function listen(keys) { accept = keys ? new Set(keys) : null; presses = []; otherKeys = 0; listening = true; }
+function awaiting(keys) { if (cfg.qa) document.body.dataset.await = keys ? keys.join(',') : ''; }      // test harness only (&qa=1)
+function unlisten() { listening = false; awaiting(null); }
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = keyName(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (['left', 'right', 'up', 'down', 'backspace'].includes(k)) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (accept && !accept.has(k)) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+function flagsReset() { hiddenFlag = document.hidden; blurFlag = false; }
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+async function keyCheck(list) {                             // list: [[key, label], ...]
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of list) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again. If that does not help, open the page in a private window or switch off browser extensions that use single-key shortcuts.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---- session, saving, end screen ---- */
+const data = [];
+const session = { pid: cfg.pid, study: cfg.study, task: TASK.name, start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function save(rec) {
+  data.push(Object.assign({ pid: cfg.pid, study: cfg.study }, rec, { tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz }));
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+async function boot(introHtml, minW, minH) {
+  sizeCanvas(); wipe();
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  await showText(introHtml + `<p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < minW || innerHeight < minH) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); wipe(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+}
+async function finish(summary, tableHtml) {
+  holdKeys(false); unlisten(); session.end = new Date().toISOString();
+  const record = { session, summary, trials: data };
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), base = `${TASK.prefix}${cfg.pid}_${stamp}`;
+  if (cfg.autoDownload) download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${cfg.showSummary ? tableHtml : ''}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${data.filter(d => d.phase === 'test').length} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(base + '.csv', toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__taskRecord = record;
+}
+const pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
+function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
+/* ===================== end of shared core ===================== */
+const TY = BH / 2, WALL_H = 120;
+// one trial. dir: +1 = left to right. Positions are for the ball's centre. E = the wall's edge, M = the mark.
+function mkTrial(occl, speed, dir, visMs, startFrac) {
+  const vis = visMs === undefined ? rnd(cfg.visibleMin, cfg.visibleMax) : visMs, visPx = speed * vis / 1000, hidPx = speed * occl / 1000;
+  const room = BW - 80 - visPx - hidPx, s0 = 40 + Math.max(0, room) * (startFrac === undefined ? rand() : startFrac);
+  const E = s0 + visPx, M = E + hidPx, fx = x => dir > 0 ? x : BW - x;
+  return { occl, speed, dir, vis, S: fx(s0), E: fx(E), M: fx(M), far: fx(BW - 20), hidPx };
+}
+const ballX = (tr, t) => tr.S + tr.dir * tr.speed * Math.max(0, t - cfg.leadMs) / 1000;       // t = ms since the trial began
+function drawScene(tr, t, reveal) {
+  const c = wipe('#ffffff');
+  c.strokeStyle = '#b9b9b9'; c.lineWidth = 2; c.beginPath(); c.moveTo(20, TY + cfg.ballR + 2); c.lineTo(BW - 20, TY + cfg.ballR + 2); c.stroke();          // the track
+  if (!tr) return;
+  const x = ballX(tr, t), ball = () => { c.fillStyle = '#d7263d'; c.beginPath(); c.arc(x, TY, cfg.ballR, 0, 2 * Math.PI); c.fill(); };
+  if (t !== null) ball();
+  const x1 = Math.min(tr.E, tr.far), x2 = Math.max(tr.E, tr.far);
+  c.fillStyle = '#8d99a6'; c.fillRect(x1, TY - WALL_H / 2, x2 - x1, WALL_H);                                                                                   // the wall hides the ball
+  c.strokeStyle = '#111111'; c.lineWidth = 2; c.beginPath(); c.moveTo(tr.M, TY - WALL_H / 2); c.lineTo(tr.M, TY + WALL_H / 2); c.stroke();                      // the mark
+  c.fillStyle = '#111111'; for (const s of [-1, 1]) { const y = TY + s * (WALL_H / 2 + 2); c.beginPath(); c.moveTo(tr.M, y); c.lineTo(tr.M - 8, y + s * 13); c.lineTo(tr.M + 8, y + s * 13); c.closePath(); c.fill(); }
+  if (reveal && t !== null) { c.globalAlpha = 0.9; ball(); c.globalAlpha = 1; }                                                                                 // practice only: where the ball really was
+}
+if (url.get('frame')) {                      // still picture: ?frame=1&occl=1000&speed=400&dir=1&start=0.3&t=900&reveal=0
+  sizeCanvas(); $('#hud').style.display = 'none';
+  const tr = mkTrial(Number(url.get('occl') || 1000), Number(url.get('speed') || 400), Number(url.get('dir') || 1), Number(url.get('vis') || 800), Number(url.get('start') || 0.3));
+  drawScene(tr, url.has('t') ? Number(url.get('t')) : 0, url.get('reveal') === '1'); return;
+}
+
+const keysHud = pressed => `Press ${keyCap('Space', 'space', pressed)} when the ball reaches the mark`;
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); hud(keysHud(null), `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen(['space']); window.__busy = true;
+  const tHide = cfg.leadMs + tr.vis, tArrive = tHide + tr.occl, tEnd = tArrive + cfg.afterMs;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, flagged = false;
+  while (true) {
+    const el = ts - t0; drawScene(tr, el, false);
+    if (!flagged && el >= tHide) { flagged = true; awaiting(['space']); }
+    while (seen < presses.length) { const p = presses[seen++]; if (p.t - t0 < tHide) early++; else if (!response) response = p; }
+    if (response || el > tEnd) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  unlisten();
+  const pressAt = response ? response.t - t0 : null, err = response ? pressAt - tArrive : null;
+  save({ phase: tr.phase, trial: tr.trial, index: tr.index, hidden_ms: tr.occl, speed_px_s: tr.speed, direction: tr.dir > 0 ? 'rightward' : 'leftward', visible_ms: Math.round(tr.vis), hidden_px: Math.round(tr.hidPx),
+    pressed: !!response, press_after_hiding_ms: response ? Math.round((pressAt - tHide) * 10) / 10 : null, error_ms: response ? Math.round(err * 10) / 10 : null,
+    error_pct: response ? Math.round(1000 * err / tr.occl) / 10 : null, missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null, dropped_frames: drops });
+  if (response) hud(keysHud('space'));
+  if (tr.phase === 'practice' && response) { drawScene(tr, pressAt, true); await warn(Math.abs(err) < 60 ? 'On time' : `${Math.round(Math.abs(err))} ms too ${err < 0 ? 'early' : 'late'}`, cfg.practiceRevealMs); }
+  else await sleep(250);
+  drawScene(null, null); hud('', ''); window.__busy = false;
+  if (!response) await warn(early > 0 ? 'Too early: press after the ball has gone behind the wall' : 'No press: press when the ball reaches the mark');
+  await sleep(cfg.itiMs);
+}
+
+const sd = a => { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) * (x - m), 0) / (a.length - 1)); };
+function summary() {
+  const test = data.filter(d => d.phase === 'test' && !d.missed), all = data.filter(d => d.phase === 'test');
+  const cell = (key, v) => { const a = test.filter(d => d[key] === v), e = a.map(d => d.error_ms); return { n: a.length, mean_error_ms: mean(e), sd_ms: sd(e) }; };
+  const bySpeed = [...cfg.speeds].sort((a, b) => a - b).map(v => Object.assign({ speed_px_s: v }, cell('speed_px_s', v)));
+  const byTime = [...cfg.occlMs].sort((a, b) => a - b).map(o => Object.assign({ hidden_ms: o }, cell('hidden_ms', o)));
+  // spread inside each speed x hidden-time cell, pooled: the trial-to-trial scatter with the condition effects taken out
+  const res = []; for (const v of cfg.speeds) for (const o of cfg.occlMs) { const a = test.filter(d => d.speed_px_s === v && d.hidden_ms === o).map(d => d.error_ms); if (a.length > 1) { const m = mean(a); a.forEach(x => res.push(x - m)); } }
+  const slow = bySpeed[0], fast = bySpeed[bySpeed.length - 1];
+  return { nTrials: all.length, by_speed: bySpeed, by_hidden_time: byTime,
+    slow_minus_fast_ms: (slow && fast && slow !== fast && slow.mean_error_ms !== null && fast.mean_error_ms !== null) ? slow.mean_error_ms - fast.mean_error_ms : null,
+    mean_error_ms: mean(test.map(d => d.error_ms)), scatter_sd_ms: res.length > 2 ? Math.sqrt(res.reduce((s, x) => s + x * x, 0) / (res.length - cfg.speeds.length * cfg.occlMs.length)) : null,
+    missed: all.length - test.length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+async function main() {
+  let i = 0;
+  const practice = Array.from({ length: cfg.practice }, (_, k) => mkTrial([900, 1200, 800][k % 3], cfg.practiceSpeed, k % 2 ? -1 : 1)).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const test = shuffle(cfg.occlMs.flatMap(o => cfg.speeds.flatMap(v => Array.from({ length: cfg.reps }, (_, k) => mkTrial(o, v, k % 2 ? -1 : 1))))).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * (cfg.leadMs + 800 + mean(cfg.occlMs) + 900 + cfg.itiMs) / 1000 + 40) / 60));
+  await boot(`<h1>Press when it arrives</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the space bar.</p>`, 640, 400);
+  await showText(`<h1>Instructions</h1>
+    <p>A red ball rolls along a track and goes <b>behind a grey wall</b>. Behind the wall it keeps moving <b>at the same speed</b>.</p>
+    <p>A black line with two arrows marks a place on the wall.</p>
+    <p><b>Press the space bar at the moment the hidden ball reaches the mark.</b></p>
+    <p>You cannot see the ball then, so judge from how fast it was moving. Sometimes the ball is slow and sometimes fast. One press per trial.</p>`);
+  session.env.key_check = await keyCheck([['space', 'space bar']]);
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each press you are shown where the ball really was, and how early or late you were.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be shown where the ball was.</p>`, 'Start');
+  }
+  for (let k = 0; k < test.length; k++) {
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
+    await runTrial(test[k], test.length);
+  }
+  const s = summary(), ms = x => x === null ? 'n/a' : `${Math.abs(x).toFixed(0)} ms ${x < 0 ? 'early' : 'late'}`, nm = (v, k, n) => n === 1 ? '' : k === 0 ? 'Slow ball' : k === n - 1 ? 'Fast ball' : 'Middle speed';
+  await finish(s, `<table><tr><th>Ball</th><th>Your press, on average</th><th>Trials</th></tr>
+    ${s.by_speed.map((r, k) => `<tr><td>${nm(r.speed_px_s, k, s.by_speed.length)}</td><td>${ms(r.mean_error_ms)}</td><td>${r.n}</td></tr>`).join('')}</table>
+    <p>Slow ball minus fast ball: ${s.slow_minus_fast_ms === null ? 'n/a' : (s.slow_minus_fast_ms > 0 ? '+' : '') + s.slow_minus_fast_ms.toFixed(0) + ' ms'}. Trial-to-trial spread: ${s.scatter_sd_ms === null ? 'n/a' : s.scatter_sd_ms.toFixed(0) + ' ms'}.</p>
+    <p class="muted">In a lab study people pressed about 275 ms later for the slow ball than for the fast one, although the hidden time was the same, and their presses varied by about 130 ms from trial to trial. Perfect timing would give 0 ms on both.</p>`);
+}
+start(main);
+})();
+</script>
+</body>
+</html>
