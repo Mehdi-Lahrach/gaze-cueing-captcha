@@ -77,9 +77,9 @@
 
 <div class="wrap">
   <header class="top">
-    <p class="label">Task library · 1 December 2026</p>
+    <p class="label">Task library · 3 December 2026</p>
     <h1>Perceptual CAPTCHA task library</h1>
-    <p class="lead">Eight browser tasks are built so far. Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
+    <p class="lead">Eight browser tasks are built so far, and four more are listed as candidates (C1 to C4). Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
     <ul class="index" aria-label="Tasks">
       <li><a href="#gaze-cueing"><span class="n">1</span>Gaze cueing</a></li>
       <li><a href="#occluder-car"><span class="n">2</span>Occluder car</a></li>
@@ -89,6 +89,10 @@
       <li><a href="#momentum"><span class="n">6</span>Representational momentum</a></li>
       <li><a href="#arrival"><span class="n">7</span>Press when it arrives</a></li>
       <li><a href="#arrows"><span class="n">8</span>Which way does the arrow point?</a></li>
+      <li><a href="#completion"><span class="n">C1</span>Event completion</a></li>
+      <li><a href="#history"><span class="n">C2</span>Gradual or sudden?</a></li>
+      <li><a href="#motions"><span class="n">C3</span>How many dots moved?</a></li>
+      <li><a href="#squares"><span class="n">C4</span>More or fewer squares?</a></li>
     </ul>
   </header>
 
@@ -285,6 +289,105 @@
         </dl>
         <p class="note">This is the paper’s procedure: four boxes, four keys, the arrow stays until the answer, 72 trials. Only the scaling to the browser window is ours.</p>
         <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/arrows/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+  </section>
+
+  <section class="tasks" id="candidates">
+    <div class="tasks-head">
+      <h2>Candidates, not yet validated</h2>
+    </div>
+    <p class="note">Four more tasks, all from the labs Brent named. They are built and they run, but they are not validated: the papers are small lab studies with no online baseline, each task has at most one human run here, and no AI agent has been tested on them yet.</p>
+
+    <article class="task" id="completion">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/completion.mp4" poster="clips/completion.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the event completion task"></video></div>
+        <figcaption>Four animations: the ball in both halves, in the first half only, in the second half only, and in neither. After the scrambled picture, two pictures to choose from.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">C1</span>Event completion</h3>
+        <p class="what">A two-second animation of a football shot in two halves: the kick seen from the side, then the goal seen from the front. The ball is shown in both halves, in one, or in neither. You then pick which of two pictures was in the animation.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">false memory of the ball, +22 to +35 points</span>
+          <p>When the ball was shown in only one half, people often remember it in the other half too. In the paper they are 97% correct when the two halves agree and 79% when only one has the ball. In Mehdi’s run: 2 false memories in 4 trials, against 0 in 4.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>choice of answer (a memory error)</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Boger and Strickland (2025), Cognition, Experiment 2. <a href="https://talboger.github.io/files/Boger_Strickland_Cognition_2025.pdf">PDF from the authors</a></dd>
+        </dl>
+        <p class="note">From Brent’s own lab. The paper used 3D animations; this page uses flat drawings, and whether the effect survives that is not known. One human run, no agent runs.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/completion/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="history">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/history.mp4" poster="clips/history.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the causal history task"></video></div>
+        <figcaption>Five trials. The square is replaced by the same square with a piece missing. Three changes are sudden and two are gradual (one in-between picture of 17 ms). Some outlines look pushed in from the edge, others do not.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">C2</span>Gradual or sudden? (causal history)</h3>
+        <p class="what">A black square is replaced by the same square with a piece missing. You say whether the piece was removed gradually or all at once. Most changes are sudden.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">sudden called “gradual”: 27% against 7%</span>
+          <p>When the outline of the missing piece looks as if something was pushed into the square, people often see a sudden change as gradual: on 27% of trials, against 7% when the outline could not have been pushed in. When every change was sudden: 69% against 33%.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>choice of answer</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Chen and Scholl (2016), Psychological Science, Experiment 1. <a href="https://perception.yale.edu/papers/16-Chen-Scholl-PsychSci.pdf">PDF from the authors</a></dd>
+        </dl>
+        <p class="note">From the Scholl lab, on Brent’s list. Six people per experiment, in the lab. The outlines are redrawn by eye from the paper’s figure. No human run and no agent runs yet.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/history/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="motions">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/motions.mp4" poster="clips/motions.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the dot counting task"></video></div>
+        <figcaption>Four trials. Some of the twenty dots move for up to half a second. In the first and last trial the movers stop together; in the second and third they stop at different moments.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">C3</span>How many dots moved?</h3>
+        <p class="what">Twenty dots appear in a ring. Some of them move for less than half a second, then all the dots disappear. You type how many moved.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">more undercounting when the dots stop at different moments</span>
+          <p>People count too few moving dots, and fewer still when the dots stop at different moments than when they all stop together (9 of 10 people in the paper). In Mehdi’s run: 1.0 too few against 2.4 too few.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>size of the counting error</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Ongchoco and Scholl (2019), Cognition, Experiments 1 and 2a. <a href="https://perception.yale.edu/papers/19-Ongchoco-Scholl-Cognition.pdf">PDF from the authors</a></dd>
+        </dl>
+        <p class="note">From the Scholl lab, on Brent’s list. Ten people per experiment, in the lab. One human run, no agent runs.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/motions/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="squares">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/squares.mp4" poster="clips/squares.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the connected squares task"></video></div>
+        <figcaption>Four trials: two displays of 450 ms each, then a scrambled picture. In one display the squares are joined in pairs; in the other the lines are cut. The joined display has fewer squares, then more, more, fewer.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">C4</span>More or fewer squares?</h3>
+        <p class="what">Two displays of small squares flash one after the other. You say whether the second had more or fewer squares than the first. In one display the squares are joined in pairs by thin lines, which you are told to ignore.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">80% correct against 59%</span>
+          <p>People see fewer squares when they are joined. So they are right 80% of the time when the joined display really has fewer squares, and only 59% when it really has more. In Mehdi’s run: 11 of 11 against 9 of 11.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>errors</dd>
+          <dt>Length</dt><dd>about 2 minutes</dd>
+          <dt>Paper</dt><dd>Franconeri, Bemis and Alvarez (2009), Cognition, Experiment 1. <a href="https://visualthinking.psych.northwestern.edu/publications/Franconeri_NumberSegmentation.pdf">PDF from the authors</a></dd>
+        </dl>
+        <p class="note">From the Franconeri and Alvarez labs, on Brent’s list. Fifteen people, in the lab. One human run, no agent runs.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/squares/?showSummary=1">Try the task</a>
       </div>
     </article>
   </section>

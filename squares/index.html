@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>More or fewer squares?</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; color: #333333; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #333333; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 4%; text-align: center; font-size: 24px; font-weight: 600; color: #111111; display: none; padding: 0 16px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   CONNECTED SQUARES LOOK FEWER
+   Two displays of small squares are shown one after the other, each for 450 ms. The participant says whether the
+   second display had more or fewer squares than the first. In one of the two displays the squares are joined in
+   pairs by thin lines; in the other the same lines are there but broken in the middle. Participants are told to count
+   only the squares and to ignore the lines. People still see fewer squares in the connected display: they are more
+   often right when the connected display really has fewer squares, and more often wrong when it has more.
+
+   After Franconeri, Bemis & Alvarez (2009), Number estimation relies on a set of segmented objects, Cognition 113,
+   1-13, Experiment 1.  https://visualthinking.psych.northwestern.edu/publications/Franconeri_NumberSegmentation.pdf
+   Their result: 80% correct when the connected display had fewer squares, 59% when it had more (N = 15); with every
+   pair connected the difference was 35 points.
+
+   Copied: outlined squares of 0.7 deg; each pair joined by four parallel lines from corner to corner; unconnected
+   pairs made by cutting those lines in the middle and pushing the cut ends 2.2 deg apart vertically; squares placed
+   in a grid of 14 columns and 1 to 4 rows, neighbours in a row forming a pair, each square at a random height in its
+   cell, a small horizontal jitter per pair; first display 450 ms, blank 150 ms, second display 450 ms, then a mask of
+   200 random squares and 100 random lines until the answer; the second display has 33% more or fewer squares (to the
+   nearest even number); keys M = more, L = fewer ("less"); answers required within 1 s; which display is connected is
+   balanced. One degree is drawn as 31 px (their 1024 px screen).
+
+   Not from the paper: the short default (first display of 10 or 20 squares, every pair connected, 24 trials; the
+   paper also used 6 and 40 squares and 0 to 100% of pairs connected); the 1 s limit is counted from the mask;
+   a cross between trials; practice with feedback; the keyboard check.
+   ===================================================================== */
+const TASK = { name: 'connected-squares', prefix: 'squares_', folder: 'squares', title: 'More or fewer squares?', BW: 960, BH: 600, page: '#ffffff', ink: '#333333', fb: '#111111',
+  DEFAULTS: { preset: 'short', firstNs: [10, 20], pcts: [100], reps: 3, practice: 6, blockSize: 0,
+    showMs: 450, blankMs: 150, deadlineMs: 1000, fixMs: 500, itiMs: 500, sq: 22, cutGap: 68, jitter: 20 },
+  PRESETS: { short: {}, paper: { firstNs: [6, 10, 20, 40], pcts: [0, 25, 50, 75, 100], reps: 4, practice: 20, blockSize: 80 } } };
+/* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
+const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
+const url = new URLSearchParams(location.search);
+const presetName = TASK.PRESETS[url.get('preset')] ? url.get('preset') : TASK.DEFAULTS.preset;
+const BASE = Object.assign({}, COMMON, TASK.DEFAULTS);
+const cfg = Object.assign({}, BASE, TASK.PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(BASE)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = BASE[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').filter(x => x !== '').map(x => typeof d[0] === 'number' ? Number(x) : x);
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rand = Math.random;                                    // stimulus randomness; &seed=N makes it repeatable (used for still pictures)
+function seedRandom(n) { let a = n >>> 0; rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+if (cfg.seed) seedRandom(cfg.seed);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + rand() * (b - a);
+const pick = a => a[Math.floor(rand() * a.length)];
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---- display: everything is drawn on one canvas, so the page's element tree never says what is shown ---- */
+const BW = TASK.BW, BH = TASK.BH;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW, (innerHeight - 64) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function pen() { ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); return ctx; }
+function wipe(col) { const c = pen(); c.fillStyle = col || TASK.page; c.fillRect(0, 0, BW, BH); return c; }
+function hud(keysHtml, trialText) { if (keysHtml !== null && keysHtml !== undefined) $('#keys').innerHTML = keysHtml; if (trialText !== null && trialText !== undefined) $('#tn').textContent = trialText; }
+const keyCap = (label, k, pressed) => `<span class="key${pressed === k ? ' pressed' : ''}">${label}</span>`;
+
+/* ---- keyboard: keys are matched by physical position (e.code); an invisible focused text field keeps browser extensions from taking letter keys ---- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+const keyName = e => { const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+  if (c === 'ArrowLeft') return 'left'; if (c === 'ArrowRight') return 'right'; if (c === 'ArrowUp') return 'up'; if (c === 'ArrowDown') return 'down';
+  if (c === 'Enter' || c === 'NumpadEnter') return 'enter'; if (c === 'Backspace') return 'backspace'; if (c === 'Space') return 'space';
+  return (e.key || '').toLowerCase(); };
+let presses = [], listening = false, accept = null, otherKeys = 0;
+function listen(keys) { accept = keys ? new Set(keys) : null; presses = []; otherKeys = 0; listening = true; }
+function awaiting(keys) { if (cfg.qa) document.body.dataset.await = keys ? keys.join(',') : ''; }      // test harness only (&qa=1)
+function unlisten() { listening = false; awaiting(null); }
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = keyName(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (['left', 'right', 'up', 'down', 'backspace'].includes(k)) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (accept && !accept.has(k)) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+function flagsReset() { hiddenFlag = document.hidden; blurFlag = false; }
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+async function keyCheck(list) {                             // list: [[key, label], ...]
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of list) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again. If that does not help, open the page in a private window or switch off browser extensions that use single-key shortcuts.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---- session, saving, end screen ---- */
+const data = [];
+const session = { pid: cfg.pid, study: cfg.study, task: TASK.name, start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function save(rec) {
+  data.push(Object.assign({ pid: cfg.pid, study: cfg.study }, rec, { tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz }));
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+async function boot(introHtml, minW, minH) {
+  sizeCanvas(); wipe();
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  await showText(introHtml + `<p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < minW || innerHeight < minH) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); wipe(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+}
+async function finish(summary, tableHtml) {
+  holdKeys(false); unlisten(); session.end = new Date().toISOString();
+  const record = { session, summary, trials: data };
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), base = `${TASK.prefix}${cfg.pid}_${stamp}`;
+  if (cfg.autoDownload) download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${cfg.showSummary ? tableHtml : ''}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${data.filter(d => d.phase === 'test').length} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(base + '.csv', toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__taskRecord = record;
+}
+const pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
+function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
+/* ===================== end of shared core ===================== */
+const even = x => 2 * Math.round(x / 2);
+function mkDisplay(n, pctConnected) {           // n squares = n/2 pairs; returns the pairs with their positions
+  const pairs = n / 2, rows = Math.min(4, Math.ceil(pairs / 7)), cw = BW / 14, rh = BH / rows, pad = rows > 1 ? 34 : 24;
+  const slots = shuffle(Array.from({ length: rows * 7 }, (_, k) => k)).slice(0, pairs), nConn = Math.round(pairs * pctConnected / 100);
+  const conn = shuffle(Array.from({ length: pairs }, (_, k) => k < nConn));
+  return slots.map((slot, k) => { const row = Math.floor(slot / 7), col = slot % 7, jx = rnd(-cfg.jitter, cfg.jitter), top = row * rh + pad, bot = (row + 1) * rh - pad;
+    return { ax: (2 * col + 0.5) * cw + jx, ay: rnd(top, bot), bx: (2 * col + 1.5) * cw + jx, by: rnd(top, bot), connected: conn[k] }; });
+}
+function drawDisplay(pairs) {
+  const c = wipe('#ffffff'), h = cfg.sq / 2; c.strokeStyle = '#000000';
+  for (const p of pairs) {
+    c.lineWidth = 2; c.strokeRect(p.ax - h, p.ay - h, cfg.sq, cfg.sq); c.strokeRect(p.bx - h, p.by - h, cfg.sq, cfg.sq);
+    c.lineWidth = 1; const up = p.ay <= p.by ? -1 : 1;
+    for (const [dx, dy] of [[-h, -h], [h, -h], [h, h], [-h, h]]) {
+      const x1 = p.ax + dx, y1 = p.ay + dy, x2 = p.bx + dx, y2 = p.by + dy, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      c.beginPath();
+      if (p.connected) { c.moveTo(x1, y1); c.lineTo(x2, y2); }
+      else { c.moveTo(x1, y1); c.lineTo(mx, my + up * cfg.cutGap / 2); c.moveTo(x2, y2); c.lineTo(mx, my - up * cfg.cutGap / 2); }      // cut in the middle, ends pushed apart
+      c.stroke();
+    }
+  }
+}
+function mkMask() { return { sq: Array.from({ length: 200 }, () => [rnd(0, BW), rnd(0, BH)]), ln: Array.from({ length: 100 }, () => [rnd(0, BW), rnd(0, BH), rnd(0, BW), rnd(0, BH)]) }; }
+function drawMask(m) { const c = wipe('#ffffff'), h = cfg.sq / 2; c.strokeStyle = '#000000'; c.lineWidth = 2; for (const [x, y] of m.sq) c.strokeRect(x - h, y - h, cfg.sq, cfg.sq);
+  c.lineWidth = 1; for (const [x1, y1, x2, y2] of m.ln) { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); } }
+function drawCross() { const c = wipe('#ffffff'); c.strokeStyle = '#000000'; c.lineWidth = 2; c.beginPath(); c.moveTo(BW / 2 - 9, BH / 2); c.lineTo(BW / 2 + 9, BH / 2); c.moveTo(BW / 2, BH / 2 - 9); c.lineTo(BW / 2, BH / 2 + 9); c.stroke(); }
+if (url.get('frame')) {                      // still picture: ?frame=1&seed=2&n=10&pct=100   or  ?frame=mask&seed=2
+  if (!cfg.seed) seedRandom(1); sizeCanvas(); $('#hud').style.display = 'none';
+  if (url.get('frame') === 'mask') drawMask(mkMask()); else if (url.get('frame') === 'cross') drawCross(); else if (url.get('frame') === 'blank') wipe('#ffffff');
+  else drawDisplay(mkDisplay(Number(url.get('n') || 10), Number(url.has('pct') ? url.get('pct') : 100))); return;
+}
+
+// one trial: first count n1; second count n2 (33% more or fewer); one display is the "connected" one (pct of its pairs joined), the other has every pair cut
+function mkTrial(n1, dir, connectedFirst, pctC) {
+  const n2 = even(n1 * (dir === 'more' ? 1.33 : 0.67)), d1 = mkDisplay(n1, connectedFirst ? pctC : 0), d2 = mkDisplay(n2, connectedFirst ? 0 : pctC);
+  const nConn = connectedFirst ? n1 : n2, nOther = connectedFirst ? n2 : n1;
+  return { n1, n2, dir, connectedFirst, pctC, d1, d2, mask: mkMask(), connected_has: pctC === 0 ? 'none' : nConn < nOther ? 'fewer' : 'more' };
+}
+const keysHud = pressed => `Second display had: &nbsp; ${keyCap('M', 'm', pressed)} more &nbsp;&nbsp;&nbsp; ${keyCap('L', 'l', pressed)} fewer`;
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); hud(keysHud(null), `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen(['m', 'l']);
+  const T1 = cfg.fixMs, T2 = T1 + cfg.showMs, T3 = T2 + cfg.blankMs, T4 = T3 + cfg.showMs;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, state = '', tA = null, tBlank = null, tB = null, tMask = null;
+  while (true) {
+    const t = ts - t0 + FRAME / 2, want = t < T1 ? 'cross' : t < T2 ? 'a' : t < T3 ? 'blank' : t < T4 ? 'b' : 'mask';
+    if (want !== state) { state = want;
+      if (state === 'cross') drawCross(); else if (state === 'a') { drawDisplay(tr.d1); tA = ts - t0; } else if (state === 'blank') { wipe('#ffffff'); tBlank = ts - t0; }
+      else if (state === 'b') { drawDisplay(tr.d2); tB = ts - t0; awaiting(['m', 'l']); } else { drawMask(tr.mask); tMask = ts - t0; } }
+    while (seen < presses.length) { const p = presses[seen++]; if (tB === null || p.t < t0 + tB) early++; else if (!response) response = p; }
+    if (response || (tMask !== null && ts - t0 - tMask > cfg.deadlineMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  unlisten();
+  const key = response ? response.key : null, said = key === 'm' ? 'more' : key === 'l' ? 'fewer' : null, correct = response ? said === tr.dir : false;
+  save({ phase: tr.phase, trial: tr.trial, index: tr.index, n_first: tr.n1, n_second: tr.n2, second_has: tr.dir, connected_display: tr.connectedFirst ? 'first' : 'second',
+    pct_connected: tr.pctC, connected_has: tr.connected_has, response: key, said, correct, rt_ms: response ? Math.round((response.t - t0 - tB) * 10) / 10 : null,
+    missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
+    first_ms_actual: (tA === null || tBlank === null) ? null : Math.round((tBlank - tA) * 10) / 10, blank_ms_actual: (tB === null || tBlank === null) ? null : Math.round((tB - tBlank) * 10) / 10,
+    second_ms_actual: (tMask === null || tB === null) ? null : Math.round((tMask - tB) * 10) / 10, dropped_frames: drops });
+  if (response) { hud(keysHud(key)); await sleep(150); }
+  wipe('#ffffff'); hud('', '');
+  if (!response) await warn(early > 0 ? 'Too early: answer after the second display' : 'Too slow: answer within one second');
+  else if (tr.phase === 'practice') await warn(correct ? 'Correct' : `Wrong: the second display had ${tr.dir}`, 1000);
+  await sleep(cfg.itiMs);
+}
+
+function summary() {
+  const test = data.filter(d => d.phase === 'test' && !d.missed), all = data.filter(d => d.phase === 'test');
+  const cell = k => { const a = test.filter(d => d.connected_has === k); return { connected_has: k, n: a.length, correct_pct: pct(a, d => d.correct) }; };
+  const f = cell('fewer'), m = cell('more'), z = cell('none');
+  return { nTrials: all.length, accuracy: all.length ? all.filter(d => d.correct).length / all.length : null, connected_fewer: f, connected_more: m, no_connection: z,
+    illusion_points: (f.correct_pct === null || m.correct_pct === null) ? null : f.correct_pct - m.correct_pct,
+    median_rt_ms: test.length ? test.map(d => d.rt_ms).sort((a, b) => a - b)[Math.floor(test.length / 2)] : null,
+    missed: all.length - test.length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+async function main() {
+  let i = 0; const cells = () => cfg.firstNs.flatMap(n => ['more', 'fewer'].flatMap(dir => [true, false].flatMap(cf => cfg.pcts.map(p => [n, dir, cf, p]))));
+  const practice = shuffle(cells()).slice(0, cfg.practice).map(a => mkTrial(...a)).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const test = shuffle(Array.from({ length: cfg.reps }, cells).flat()).map(a => mkTrial(...a)).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 3.2 + 45) / 60));
+  await boot(`<h1>More or fewer squares?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keys M and L.</p>`, 640, 440);
+  await showText(`<h1>Instructions</h1>
+    <p>Two displays of small squares flash one after the other. They are too brief to count, so go with your impression.</p>
+    <p><b>Did the second display have more or fewer squares than the first?</b></p>
+    <p><span class="key">M</span> the second display had <b>more</b> squares,<br><span class="key">L</span> the second display had <b>fewer</b> squares (less).</p>
+    <p>There are also thin lines in the displays. <b>Count only the squares and ignore the lines.</b></p>
+    <p>Answer quickly: you have <b>one second</b> after the second display.</p>`);
+  session.env.key_check = await keyCheck([['m', 'M'], ['l', 'L']]);
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each answer you are told whether it was correct.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be told the answer.</p>`, 'Start');
+  }
+  for (let k = 0; k < test.length; k++) {
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
+    await runTrial(test[k], test.length);
+  }
+  const s = summary();
+  await finish(s, `<table><tr><th>The display with joined squares</th><th>You were correct</th><th>Trials</th></tr>
+    <tr><td>really had fewer squares</td><td>${fmtPct(s.connected_fewer.correct_pct)}</td><td>${s.connected_fewer.n}</td></tr>
+    <tr><td>really had more squares</td><td>${fmtPct(s.connected_more.correct_pct)}</td><td>${s.connected_more.n}</td></tr></table>
+    <p class="muted">People in the paper: 80% and 59%. Joined squares look like fewer squares, which helps in the first case and hurts in the second.</p>`);
+}
+start(main);
+})();
+</script>
+</body>
+</html>

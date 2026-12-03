@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How many dots moved?</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; color: #333333; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #333333; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 4%; text-align: center; font-size: 24px; font-weight: 600; color: #111111; display: none; padding: 0 16px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   COUNTING MOTIONS THAT END AT DIFFERENT MOMENTS
+   Twenty coloured dots appear in a circle. Some of them (5 to 15) move for less than half a second. The participant
+   types how many moved. People undercount in general, and undercount more when the dots stop at different moments
+   than when they all stop together: a motion that ends while others continue is partly lost.
+
+   After Ongchoco & Scholl (2019), Did that just happen? Event segmentation influences enumeration and working memory
+   for simple overlapping visual events, Cognition 187, 188-197, Experiments 1 and 2a.
+   https://perception.yale.edu/papers/19-Ongchoco-Scholl-Cognition.pdf   N = 10 per experiment; with the amount of
+   motion equated (Exp 2a) variable endings gave more undercounting than same endings, d = 1.45, 9 of 10 observers.
+
+   Copied: 20 dots of 0.5 deg in a circular region of 16 deg with a thin black border, white background, random
+   colours; 5 to 15 dots move, each with a random heading and a random speed of 1.2 to 6 deg/s, always ending inside
+   the region; all motion inside a 500 ms window that starts when the dots appear; 500 ms empty border before the
+   dots; dots stay 250 ms after the window, then disappear; 500 ms later the prompt "Estimate how many dots moved.";
+   a typed number. Conditions: "same" = all start at 0 ms and stop at 500 ms; "variable" = all start at 0 ms, each
+   stops at its own random time between 250 and 500 ms; "varbegin" and "both" as in Experiment 1; "early" = all stop
+   together at 375 ms (the control of Experiment 2a). One degree is drawn as 36 px.
+
+   Not from the paper: the short default (two conditions, five numbers of moving dots, 2 trials each = 20 trials);
+   dots never overlap at the start; a 20 s answer limit; practice with feedback; the keyboard check.
+   ===================================================================== */
+const TASK = { name: 'motion-count', prefix: 'motions_', folder: 'motions', title: 'How many dots moved?', BW: 640, BH: 640, page: '#ffffff', ink: '#333333', fb: '#111111',
+  DEFAULTS: { preset: 'short', conditions: ['same', 'variable'], nums: [6, 8, 10, 12, 14], reps: 2, practice: 2, blockSize: 0,
+    nDots: 20, region: 576, dot: 18, speedMin: 43, speedMax: 216, delayMs: 500, windowMs: 500, holdMs: 250, gapMs: 500, timeoutMs: 20000, itiMs: 400 },
+  PRESETS: { short: {}, paper: { conditions: ['same', 'varbegin', 'variable', 'both'], nums: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], reps: 12, practice: 4, blockSize: 88 } } };
+/* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
+const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
+const url = new URLSearchParams(location.search);
+const presetName = TASK.PRESETS[url.get('preset')] ? url.get('preset') : TASK.DEFAULTS.preset;
+const BASE = Object.assign({}, COMMON, TASK.DEFAULTS);
+const cfg = Object.assign({}, BASE, TASK.PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(BASE)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = BASE[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').filter(x => x !== '').map(x => typeof d[0] === 'number' ? Number(x) : x);
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rand = Math.random;                                    // stimulus randomness; &seed=N makes it repeatable (used for still pictures)
+function seedRandom(n) { let a = n >>> 0; rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+if (cfg.seed) seedRandom(cfg.seed);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + rand() * (b - a);
+const pick = a => a[Math.floor(rand() * a.length)];
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---- display: everything is drawn on one canvas, so the page's element tree never says what is shown ---- */
+const BW = TASK.BW, BH = TASK.BH;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW, (innerHeight - 64) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function pen() { ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); return ctx; }
+function wipe(col) { const c = pen(); c.fillStyle = col || TASK.page; c.fillRect(0, 0, BW, BH); return c; }
+function hud(keysHtml, trialText) { if (keysHtml !== null && keysHtml !== undefined) $('#keys').innerHTML = keysHtml; if (trialText !== null && trialText !== undefined) $('#tn').textContent = trialText; }
+const keyCap = (label, k, pressed) => `<span class="key${pressed === k ? ' pressed' : ''}">${label}</span>`;
+
+/* ---- keyboard: keys are matched by physical position (e.code); an invisible focused text field keeps browser extensions from taking letter keys ---- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+const keyName = e => { const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+  if (c === 'ArrowLeft') return 'left'; if (c === 'ArrowRight') return 'right'; if (c === 'ArrowUp') return 'up'; if (c === 'ArrowDown') return 'down';
+  if (c === 'Enter' || c === 'NumpadEnter') return 'enter'; if (c === 'Backspace') return 'backspace'; if (c === 'Space') return 'space';
+  return (e.key || '').toLowerCase(); };
+let presses = [], listening = false, accept = null, otherKeys = 0;
+function listen(keys) { accept = keys ? new Set(keys) : null; presses = []; otherKeys = 0; listening = true; }
+function awaiting(keys) { if (cfg.qa) document.body.dataset.await = keys ? keys.join(',') : ''; }      // test harness only (&qa=1)
+function unlisten() { listening = false; awaiting(null); }
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = keyName(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (['left', 'right', 'up', 'down', 'backspace'].includes(k)) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (accept && !accept.has(k)) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+function flagsReset() { hiddenFlag = document.hidden; blurFlag = false; }
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+async function keyCheck(list) {                             // list: [[key, label], ...]
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of list) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again. If that does not help, open the page in a private window or switch off browser extensions that use single-key shortcuts.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---- session, saving, end screen ---- */
+const data = [];
+const session = { pid: cfg.pid, study: cfg.study, task: TASK.name, start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function save(rec) {
+  data.push(Object.assign({ pid: cfg.pid, study: cfg.study }, rec, { tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz }));
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+async function boot(introHtml, minW, minH) {
+  sizeCanvas(); wipe();
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  await showText(introHtml + `<p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < minW || innerHeight < minH) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); wipe(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+}
+async function finish(summary, tableHtml) {
+  holdKeys(false); unlisten(); session.end = new Date().toISOString();
+  const record = { session, summary, trials: data };
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), base = `${TASK.prefix}${cfg.pid}_${stamp}`;
+  if (cfg.autoDownload) download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${cfg.showSummary ? tableHtml : ''}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${data.filter(d => d.phase === 'test').length} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(base + '.csv', toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__taskRecord = record;
+}
+const pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
+function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
+/* ===================== end of shared core ===================== */
+const CX = BW / 2, CY = BH / 2, R = cfg.region / 2;
+function mkTrial(condition, n) {
+  const W = cfg.windowMs, dots = [];
+  for (let k = 0; k < cfg.nDots; k++) {
+    const mover = k < n;
+    for (let tries = 0; tries < 4000; tries++) {
+      const a = rand() * 2 * Math.PI, r = Math.sqrt(rand()) * (R - 36), x = CX + r * Math.cos(a), y = CY + r * Math.sin(a);       // at least 1 deg from the border
+      if (dots.some(d => Math.hypot(d.x - x, d.y - y) < cfg.dot + 8)) continue;
+      const d = { x, y, mover, hue: Math.floor(rand() * 360), t1: 0, t2: 0, vx: 0, vy: 0 };
+      if (mover) {
+        d.t1 = (condition === 'varbegin' || condition === 'both') ? rnd(0, W / 2) : 0;
+        d.t2 = (condition === 'variable' || condition === 'both') ? rnd(W / 2, W) : condition === 'early' ? W * 0.75 : W;
+        const h = rand() * 2 * Math.PI, v = rnd(cfg.speedMin, cfg.speedMax); d.vx = v * Math.cos(h) / 1000; d.vy = v * Math.sin(h) / 1000;
+        const ex = x + d.vx * (d.t2 - d.t1), ey = y + d.vy * (d.t2 - d.t1);
+        if (Math.hypot(ex - CX, ey - CY) > R - cfg.dot) continue;                                  // the motion must end inside the region
+      }
+      dots.push(d); break;
+    }
+  }
+  const movers = dots.filter(d => d.mover);
+  return { condition, n, dots: shuffle(dots), mean_stop_ms: mean(movers.map(d => d.t2)), mean_start_ms: mean(movers.map(d => d.t1)),
+    path_px: mean(movers.map(d => Math.hypot(d.vx, d.vy) * (d.t2 - d.t1))) };
+}
+function drawScene(tr, t, text) {              // t = ms since the dots appeared; null = border only
+  const c = wipe('#ffffff'); c.strokeStyle = '#000000'; c.lineWidth = 3; c.beginPath(); c.arc(CX, CY, R, 0, 2 * Math.PI); c.stroke();
+  if (tr && t !== null) for (const d of tr.dots) { const u = Math.min(Math.max(t, d.t1), d.t2) - d.t1;
+    c.fillStyle = `hsl(${d.hue}, 80%, 45%)`; c.beginPath(); c.arc(d.x + d.vx * u, d.y + d.vy * u, cfg.dot / 2, 0, 2 * Math.PI); c.fill(); }
+  if (text) { c.fillStyle = '#000000'; c.font = '20px Monaco, Consolas, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, CX, CY); }
+}
+if (url.get('frame')) {                      // still picture: ?frame=1&seed=3&cond=variable&n=10&t=300   (t=-1: border only)
+  if (!cfg.seed) seedRandom(1); sizeCanvas(); $('#hud').style.display = 'none';
+  const t = Number(url.get('t') || 0); drawScene(mkTrial(url.get('cond') || 'variable', Number(url.get('n') || 10)), t < 0 ? null : t, url.get('prompt') ? 'Estimate how many dots moved.' : ''); return;
+}
+
+const entryHud = s => `Your answer: <span class="key">${s === '' ? '&nbsp;&nbsp;' : s}</span> &nbsp; then press <span class="key">Enter</span> &nbsp; <span class="muted">(Backspace to correct)</span>`;
+const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); hud('', `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen([...DIGITS, 'backspace', 'enter']);
+  const T1 = cfg.delayMs, T2 = T1 + cfg.windowMs + cfg.holdMs, T3 = T2 + cfg.gapMs;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, tOn = null, tOff = null, tPrompt = null, typed = '', firstKey = null, done = null, trusted = true;
+  while (true) {
+    const t = ts - t0 + FRAME / 2;
+    if (t < T1) drawScene(tr, null);
+    else if (t < T2) { if (tOn === null) tOn = ts - t0; drawScene(tr, ts - t0 - tOn); }
+    else if (t < T3) { if (tOff === null) { tOff = ts - t0; drawScene(tr, null); } }
+    else if (tPrompt === null) { tPrompt = ts - t0; drawScene(tr, null, 'Estimate how many dots moved.'); hud(entryHud('')); awaiting(['number']); }
+    while (seen < presses.length) { const p = presses[seen++];
+      if (tPrompt === null || p.t < t0 + tPrompt) { early++; continue; }
+      if (firstKey === null) firstKey = p.t; if (!p.trusted) trusted = false;
+      if (p.key === 'enter') { if (typed !== '') done = p; } else if (p.key === 'backspace') typed = typed.slice(0, -1); else if (typed.length < 2) typed += p.key;
+      hud(entryHud(typed)); }
+    if (done || (tPrompt !== null && ts - t0 - tPrompt > cfg.timeoutMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  unlisten();
+  const resp = done ? Number(typed) : null;
+  save({ phase: tr.phase, trial: tr.trial, index: tr.index, condition: tr.condition, n_moved: tr.n, response: resp, error: resp === null ? null : resp - tr.n,
+    rt_ms: done ? Math.round((done.t - t0 - tPrompt) * 10) / 10 : null, first_key_ms: firstKey === null ? null : Math.round((firstKey - t0 - tPrompt) * 10) / 10,
+    missed: !done, early_presses: early, other_keys: otherKeys, key_trusted: done ? trusted : null,
+    mean_start_ms: Math.round(tr.mean_start_ms), mean_stop_ms: Math.round(tr.mean_stop_ms), mean_path_px: Math.round(tr.path_px * 10) / 10,
+    dots_ms_actual: (tOn === null || tOff === null) ? null : Math.round((tOff - tOn) * 10) / 10, dropped_frames: drops });
+  drawScene(null, null); hud('', '');
+  if (!done) await warn('Too slow');
+  else if (tr.phase === 'practice') await warn(`${tr.n} dots moved.`, 1500);
+  await sleep(cfg.itiMs);
+}
+
+function summary() {
+  const test = data.filter(d => d.phase === 'test' && !d.missed);
+  const by = cfg.conditions.map(c => { const a = test.filter(d => d.condition === c); return { condition: c, n: a.length, mean_moved: mean(a.map(d => d.n_moved)), mean_answer: mean(a.map(d => d.response)), mean_error: mean(a.map(d => d.error)) }; });
+  const e = c => { const r = by.find(b => b.condition === c); return r ? r.mean_error : null; };
+  return { nTrials: data.filter(d => d.phase === 'test').length, by_condition: by,
+    variable_minus_same: (e('variable') === null || e('same') === null) ? null : e('variable') - e('same'),
+    missed: data.filter(d => d.phase === 'test' && d.missed).length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+const LABEL = { same: 'All stop together', variable: 'Stop at different moments', varbegin: 'Start at different moments', both: 'Start and stop at different moments', early: 'All stop together, early' };
+async function main() {
+  let i = 0;
+  const practice = Array.from({ length: cfg.practice }, (_, k) => mkTrial(cfg.conditions[k % cfg.conditions.length], pick([5, 7, 9, 11]))).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const test = shuffle(cfg.conditions.flatMap(c => cfg.nums.flatMap(n => Array.from({ length: cfg.reps }, () => mkTrial(c, n))))).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * 5.5 + 40) / 60));
+  await boot(`<h1>How many dots moved?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will type numbers.</p>`, 520, 440);
+  await showText(`<h1>Instructions</h1>
+    <p>Twenty coloured dots appear inside a circle. <b>Some of them move</b> for a moment; the others stay still. Then all the dots disappear.</p>
+    <p><b>Estimate how many dots moved.</b> It is too fast to count one by one, so give your best estimate.</p>
+    <p>Type the number with the number keys and press <span class="key">Enter</span>. Use <span class="key">Backspace</span> to correct.</p>`);
+  session.env.key_check = await keyCheck([['5', '5'], ['enter', 'Enter']]);
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each answer you are told how many dots really moved.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be told the answer.</p>`, 'Start');
+  }
+  for (let k = 0; k < test.length; k++) {
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
+    await runTrial(test[k], test.length);
+  }
+  const s = summary(), f1 = x => x === null ? 'n/a' : (x > 0 ? '+' : '') + x.toFixed(1);
+  await finish(s, `<table><tr><th>The moving dots</th><th>Really moved (mean)</th><th>Your answer (mean)</th><th>Error</th></tr>
+    ${s.by_condition.map(r => `<tr><td>${LABEL[r.condition] || r.condition}</td><td>${r.mean_moved === null ? 'n/a' : r.mean_moved.toFixed(1)}</td><td>${r.mean_answer === null ? 'n/a' : r.mean_answer.toFixed(1)}</td><td>${f1(r.mean_error)}</td></tr>`).join('')}</table>
+    <p class="muted">A negative error means you counted too few. In the paper people counted too few in every condition, and fewer still when the dots stopped at different moments.</p>`);
+}
+start(main);
+})();
+</script>
+</body>
+</html>

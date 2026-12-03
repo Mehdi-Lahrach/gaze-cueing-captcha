@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gradual or sudden?</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ffffff; color: #333333; font-family: system-ui, "Segoe UI", Arial, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; }
+  #stim { display: block; }
+  #hud { display: flex; justify-content: space-between; align-items: center; font-size: 16px; color: #333333; margin-top: 8px; min-height: 30px; }
+  #fb { position: fixed; left: 0; right: 0; top: 4%; text-align: center; font-size: 24px; font-weight: 600; color: #111111; display: none; padding: 0 16px; }
+  #text { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: #fff; color: #111; overflow: auto; }
+  .card { max-width: 720px; line-height: 1.55; font-size: 18px; }
+  .card h1 { font-size: 26px; margin: 0 0 12px; }
+  .card p { margin: 10px 0; }
+  .key { display: inline-block; border: 1px solid #333; border-radius: 4px; padding: 0 9px; font-family: ui-monospace, Consolas, monospace; font-weight: 700; background: #fff; color: #111; }
+  .key.pressed { background: #1a5fd0; color: #fff; border-color: #1a5fd0; }
+  button { font-size: 16px; padding: 9px 16px; margin: 10px 8px 0 0; cursor: pointer; border: 1px solid #333; background: #fff; border-radius: 4px; }
+  button:hover { background: #f1f1f1; }
+  table { border-collapse: collapse; margin: 10px 0; font-size: 16px; }
+  td, th { border: 1px solid #ccc; padding: 5px 12px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .muted { color: #666; font-size: 14px; }
+  #kbd { position: fixed; left: -200px; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="wrap"><canvas id="stim"></canvas><div id="hud"><span id="keys"></span><span id="tn"></span></div></div></div>
+<div id="fb"></div>
+<input id="kbd" type="text" aria-hidden="true" tabindex="-1" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="none" data-gramm="false">
+<div id="text"><div class="card" id="card"></div></div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   ILLUSORY GRADUAL CHANGE ("causal history")
+   A black square is replaced by the same square with a piece missing from one side. The participant says whether the
+   change was gradual (the missing piece quickly grew into the square) or sudden (it was removed all at once).
+   When the outline of the missing piece looks as if something was pushed into the square ("intruded"), people often
+   see a sudden change as gradual. When the outline could not have come from pushing something in ("imposed"), they
+   do not.
+
+   After Chen & Scholl (2016), The perception of history, Psychological Science 27(6), 923-930, Experiment 1.
+   https://perception.yale.edu/papers/16-Chen-Scholl-PsychSci.pdf   Their result on sudden changes: "gradual" on 26.9%
+   (intruded) against 7.1% (imposed), N = 6; in Experiment 2 (all changes sudden) 69.0% against 32.5%.
+
+   Copied: black square of 5 deg on white; whole square 500 ms; then the truncated square for 500 ms (sudden), or a
+   17 ms intermediate state followed by 483 ms of the truncated square (gradual); the square then disappears and the
+   participant answers; 1 s pause; missing piece on a random side; four piece shapes (circle, clover, star, irregular)
+   x two contours (imposed, intruded) x two kinds of change; the instruction wording for "gradual".
+   One degree is drawn as 40 px.
+
+   Not from the paper: the exact outlines (redrawn from their Figure 2b); the intermediate state (the same piece, not
+   yet as deep; the paper shows it only for one case); the short default (16 sudden + 8 gradual trials); keys G and S;
+   a 6 s answer limit; the keyboard check.
+   ===================================================================== */
+const TASK = { name: 'causal-history', prefix: 'history_', folder: 'history', title: 'Gradual or sudden?', BW: 520, BH: 400, page: '#ffffff', ink: '#333333', fb: '#111111',
+  DEFAULTS: { preset: 'short', shapes: ['circle', 'clover', 'star', 'irregular'], repsSudden: 2, repsGradual: 1, practice: 4, blockSize: 0,
+    wholeMs: 500, truncMs: 500, midMs: 17, itiMs: 1000, timeoutMs: 6000, squarePx: 200, depth: 38, midShift: 24 },
+  PRESETS: { short: {}, paper: { repsSudden: 20, repsGradual: 20, practice: 8, blockSize: 64 }, allsudden: { repsSudden: 4, repsGradual: 0 } } };
+/* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
+const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
+const url = new URLSearchParams(location.search);
+const presetName = TASK.PRESETS[url.get('preset')] ? url.get('preset') : TASK.DEFAULTS.preset;
+const BASE = Object.assign({}, COMMON, TASK.DEFAULTS);
+const cfg = Object.assign({}, BASE, TASK.PRESETS[presetName], { preset: presetName });
+for (const k of Object.keys(BASE)) {
+  if (!url.has(k) || k === 'preset') continue;
+  const v = url.get(k), d = BASE[k];
+  if (Array.isArray(d)) cfg[k] = v.split(',').filter(x => x !== '').map(x => typeof d[0] === 'number' ? Number(x) : x);
+  else if (typeof d === 'number') cfg[k] = Number(v); else if (typeof d === 'boolean') cfg[k] = (v === '1' || v === 'true'); else cfg[k] = v;
+}
+if (!url.has('dataUrl') && location.protocol.startsWith('http') && !/github\.io$/.test(location.hostname)) cfg.dataUrl = '/save';
+const randId = () => Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 7);
+cfg.study = (cfg.study || '').replace(/[^A-Za-z0-9_-]/g, '');
+cfg.pid = cfg.pid || url.get('PROLIFIC_PID') || (cfg.study ? `${cfg.study}-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randId()}` : 'anon-' + randId());
+window.__cfg = cfg;
+
+const $ = s => document.querySelector(s);
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let rand = Math.random;                                    // stimulus randomness; &seed=N makes it repeatable (used for still pictures)
+function seedRandom(n) { let a = n >>> 0; rand = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+if (cfg.seed) seedRandom(cfg.seed);
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const rnd = (a, b) => a + rand() * (b - a);
+const pick = a => a[Math.floor(rand() * a.length)];
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+let FRAME = 16.7, refreshHz = 60;
+async function estimateRefresh(n = 60) {
+  const t = []; let prev = await nextFrame();
+  for (let i = 0; i < n; i++) { const ts = await nextFrame(); t.push(ts - prev); prev = ts; }
+  t.sort((a, b) => a - b); FRAME = t[Math.floor(t.length / 2)]; refreshHz = Math.round(1000 / FRAME);
+}
+
+/* ---- display: everything is drawn on one canvas, so the page's element tree never says what is shown ---- */
+const BW = TASK.BW, BH = TASK.BH;
+const canvas = $('#stim'), ctx = canvas.getContext('2d');
+let S = 1, DPR = 1;
+function sizeCanvas() {
+  S = Math.min(1, (innerWidth - 24) / BW, (innerHeight - 64) / BH); DPR = window.devicePixelRatio || 1;
+  canvas.style.width = Math.round(BW * S) + 'px'; canvas.style.height = Math.round(BH * S) + 'px';
+  canvas.width = Math.round(BW * S * DPR); canvas.height = Math.round(BH * S * DPR); $('#wrap').style.width = Math.round(BW * S) + 'px';
+}
+function pen() { ctx.setTransform(S * DPR, 0, 0, S * DPR, 0, 0); return ctx; }
+function wipe(col) { const c = pen(); c.fillStyle = col || TASK.page; c.fillRect(0, 0, BW, BH); return c; }
+function hud(keysHtml, trialText) { if (keysHtml !== null && keysHtml !== undefined) $('#keys').innerHTML = keysHtml; if (trialText !== null && trialText !== undefined) $('#tn').textContent = trialText; }
+const keyCap = (label, k, pressed) => `<span class="key${pressed === k ? ' pressed' : ''}">${label}</span>`;
+
+/* ---- keyboard: keys are matched by physical position (e.code); an invisible focused text field keeps browser extensions from taking letter keys ---- */
+const kbd = $('#kbd');
+let wantKeys = false, keyCheckWaiter = null;
+function holdKeys(on) { wantKeys = on; if (on) kbd.focus({ preventScroll: true }); else kbd.blur(); }
+kbd.addEventListener('blur', () => { if (wantKeys) setTimeout(() => { if (wantKeys) kbd.focus({ preventScroll: true }); }, 0); });
+kbd.addEventListener('input', () => { kbd.value = ''; });
+const keyName = e => { const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^(Digit|Numpad)[0-9]$/.test(c)) return c.slice(-1);
+  if (c === 'ArrowLeft') return 'left'; if (c === 'ArrowRight') return 'right'; if (c === 'ArrowUp') return 'up'; if (c === 'ArrowDown') return 'down';
+  if (c === 'Enter' || c === 'NumpadEnter') return 'enter'; if (c === 'Backspace') return 'backspace'; if (c === 'Space') return 'space';
+  return (e.key || '').toLowerCase(); };
+let presses = [], listening = false, accept = null, otherKeys = 0;
+function listen(keys) { accept = keys ? new Set(keys) : null; presses = []; otherKeys = 0; listening = true; }
+function awaiting(keys) { if (cfg.qa) document.body.dataset.await = keys ? keys.join(',') : ''; }      // test harness only (&qa=1)
+function unlisten() { listening = false; awaiting(null); }
+addEventListener('keydown', e => {
+  if (['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Tab', 'OS'].includes(e.key)) return;
+  const k = keyName(e);
+  if (keyCheckWaiter) { if (k === keyCheckWaiter.key && !e.repeat) { const w = keyCheckWaiter; keyCheckWaiter = null; e.preventDefault(); w.resolve(); } return; }
+  if (['left', 'right', 'up', 'down', 'backspace'].includes(k)) e.preventDefault();
+  if (!listening || e.repeat) return;
+  if (accept && !accept.has(k)) { otherKeys++; return; }
+  presses.push({ key: k, t: performance.now(), trusted: e.isTrusted === true });
+});
+let hiddenFlag = false, blurFlag = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenFlag = true; });
+addEventListener('blur', () => { blurFlag = true; });
+function flagsReset() { hiddenFlag = document.hidden; blurFlag = false; }
+
+function showText(html, button = 'Continue') {
+  return new Promise(resolve => {
+    const box = $('#text'); $('#card').innerHTML = html + `<p><button id="cont">${button}</button> <span class="muted">or press Space</span></p>`; box.style.display = 'flex';
+    const t0 = performance.now();
+    const done = () => { removeEventListener('keydown', onKey); box.style.display = 'none'; resolve(); };
+    const onKey = e => { if (performance.now() - t0 > 300 && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); done(); } };
+    addEventListener('keydown', onKey); $('#cont').onclick = done;
+  });
+}
+async function warn(msg, ms = 1100) { const fb = $('#fb'); fb.textContent = msg; fb.style.display = 'block'; await sleep(ms); fb.style.display = 'none'; }
+async function keyCheck(list) {                             // list: [[key, label], ...]
+  holdKeys(true);
+  const res = { passed: false, help_shown: false, ms: [] }, box = $('#text'), card = $('#card'); box.style.display = 'flex';
+  for (const [key, name] of list) {
+    const t0 = performance.now();
+    card.innerHTML = `<h1>Keyboard check</h1><p>Press the <span class="key" id="kcwant" data-key="${key}">${name}</span> key once.</p><p id="kchelp"></p>`;
+    const helpTimer = setTimeout(() => { res.help_shown = true; const h = $('#kchelp'); if (h) h.innerHTML = `<b>This page is not receiving the ${name} key.</b> Click once on this page and press it again. If that does not help, open the page in a private window or switch off browser extensions that use single-key shortcuts.`; }, 6000);
+    await new Promise(resolve => { keyCheckWaiter = { key, resolve }; });
+    clearTimeout(helpTimer); res.ms.push(Math.round(performance.now() - t0));
+    card.innerHTML = `<h1>Keyboard check</h1><p><b style="color:#1a5fd0">${name} received.</b></p>`; await sleep(400);
+  }
+  res.passed = true; box.style.display = 'none'; return res;
+}
+
+/* ---- session, saving, end screen ---- */
+const data = [];
+const session = { pid: cfg.pid, study: cfg.study, task: TASK.name, start: new Date().toISOString(), end: null, config: cfg,
+  env: { ua: navigator.userAgent, viewport_w: innerWidth, viewport_h: innerHeight, dpr: devicePixelRatio, refresh_hz: null, scale: null, key_check: null } };
+function save(rec) {
+  data.push(Object.assign({ pid: cfg.pid, study: cfg.study }, rec, { tab_hidden: hiddenFlag, window_blur: blurFlag, refresh_hz: refreshHz }));
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify({ session, trials: data, partial: true })); } catch (e) {}
+}
+function toCsv(rows) { const cols = Object.keys(rows[0]); const esc = v => v === null || v === undefined ? '' : (typeof v === 'string' && /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v)); return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+async function sendRecord(record) {
+  if (!cfg.dataUrl) return false; const body = JSON.stringify(record);
+  try { const r = await fetch(cfg.dataUrl, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body, keepalive: true }); if (r.type === 'opaque' || r.ok) return true; } catch (e) {}
+  try { if (navigator.sendBeacon && navigator.sendBeacon(cfg.dataUrl, new Blob([body], { type: 'text/plain' }))) return true; } catch (e) {}
+  return false;
+}
+async function boot(introHtml, minW, minH) {
+  sizeCanvas(); wipe();
+  const notice = setTimeout(() => { $('#card').innerHTML = '<h1>Please click on this page</h1><p>The task starts as soon as this tab is in front and has been clicked once.</p>'; $('#text').style.display = 'flex'; }, 2500);
+  await estimateRefresh(); clearTimeout(notice); session.env.refresh_hz = refreshHz;
+  await showText(introHtml + `<p class="muted">Participant: ${cfg.pid}</p>`, 'Start');
+  while (innerWidth < minW || innerHeight < minH) { $('#card').innerHTML = '<h1>Your window is too small</h1><p>Please enlarge the browser window. The task continues by itself once it is large enough.</p>'; $('#text').style.display = 'flex'; await sleep(400); }
+  $('#text').style.display = 'none'; sizeCanvas(); wipe(); session.env.scale = S; session.env.viewport_w = innerWidth; session.env.viewport_h = innerHeight;
+}
+async function finish(summary, tableHtml) {
+  holdKeys(false); unlisten(); session.end = new Date().toISOString();
+  const record = { session, summary, trials: data };
+  try { localStorage.setItem(TASK.prefix + cfg.pid, JSON.stringify(record)); } catch (e) {}
+  let posted = '';
+  if (cfg.dataUrl) { const sent = await sendRecord(record); posted = sent ? '<p id="sendstatus">Your data has been sent. Thank you.</p>' : '<p id="sendstatus">Sending failed. Please click "Send again", or download the file below.</p>'; }
+  const stamp = session.start.replace(/[:.]/g, '-'), base = `${TASK.prefix}${cfg.pid}_${stamp}`;
+  if (cfg.autoDownload) download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  $('#card').innerHTML = `<h1>Finished, thank you</h1>${posted}${cfg.showSummary ? tableHtml : ''}
+    <p><button id="dl-csv">Download CSV</button><button id="dl-json">Download JSON</button>${cfg.dataUrl ? '<button id="resend">Send again</button>' : ''}
+    ${cfg.completionUrl ? `<a href="${cfg.completionUrl}"><button>Finish</button></a>` : ''}</p><p class="muted">${data.filter(d => d.phase === 'test').length} trials · participant ${cfg.pid}</p>`;
+  $('#text').style.display = 'flex';
+  $('#dl-csv').onclick = () => download(base + '.csv', toCsv(data), 'text/csv');
+  $('#dl-json').onclick = () => download(base + '.json', JSON.stringify(record, null, 1), 'application/json');
+  const rs = $('#resend'); if (rs) rs.onclick = async () => { rs.textContent = 'Sending...'; const ok = await sendRecord(record); rs.textContent = ok ? 'Sent' : 'Failed, download instead'; };
+  window.__taskRecord = record;
+}
+const pct = (a, f) => a.length ? 100 * a.filter(f).length / a.length : null;
+const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
+addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
+function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
+/* ===================== end of shared core ===================== */
+const CX = BW / 2, CY = BH / 2;
+function piece(shape) {                      // outline of the missing piece, centred on (0,0), about 45 px in radius
+  const p = new Path2D();
+  if (shape === 'circle') p.arc(0, 0, 45, 0, 2 * Math.PI);
+  else if (shape === 'clover') { for (const [x, y] of [[24, 0], [-24, 0], [0, 24], [0, -24]]) { p.moveTo(x + 22, y); p.arc(x, y, 22, 0, 2 * Math.PI); } p.rect(-14, -14, 28, 28); }
+  else if (shape === 'star') { for (let i = 0; i < 16; i++) { const r = i % 2 ? 22 : 47, a = -Math.PI / 2 + i * Math.PI / 8; if (i) p.lineTo(r * Math.cos(a), r * Math.sin(a)); else p.moveTo(r * Math.cos(a), r * Math.sin(a)); } p.closePath(); }
+  else { const pts = [[-42, -6], [-22, -46], [-4, -26], [20, -47], [44, -18], [24, 2], [40, 34], [6, 24], [-20, 44], [-26, 12]]; pts.forEach(([x, y], i) => i ? p.lineTo(x, y) : p.moveTo(x, y)); p.closePath(); }
+  return p;
+}
+// state: 'blank' | 'whole' | 'mid' | 'trunc'.  imposed = the piece itself is cut out; intruded = the piece and everything it would
+// have swept through on its way in from the edge is cut out (so the opening is as wide as the piece).
+function drawSquare(state, tr) {
+  const c = wipe('#ffffff'); if (state === 'blank') return;
+  const h = cfg.squarePx / 2; c.save(); c.translate(CX, CY); c.rotate(tr.side * Math.PI / 2); c.fillStyle = '#000000'; c.fillRect(-h, -h, cfg.squarePx, cfg.squarePx);
+  if (state !== 'whole') {
+    const y0 = -h + cfg.depth - (state === 'mid' ? cfg.midShift : 0), P = piece(tr.shape), sweep = tr.contour === 'intruded' ? cfg.depth + 70 : 0;
+    c.fillStyle = '#ffffff';
+    for (let k = 0; k <= sweep; k++) { c.save(); c.translate(0, y0 - k); c.fill(P); c.restore(); }
+  }
+  c.restore();
+}
+if (url.get('frame')) {                      // still picture: ?frame=trunc&shape=star&contour=intruded&side=0   (frame = whole | mid | trunc | blank)
+  sizeCanvas(); $('#hud').style.display = 'none';
+  drawSquare(url.get('frame'), { shape: url.get('shape') || 'circle', contour: url.get('contour') || 'intruded', side: Number(url.get('side') || 0) }); return;
+}
+
+const keysHud = pressed => `${keyCap('G', 'g', pressed)} gradual &nbsp;&nbsp;&nbsp; ${keyCap('S', 's', pressed)} sudden`;
+async function runTrial(tr, nInPhase) {
+  holdKeys(true); hud('', `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen(['g', 's']);
+  const midF = tr.motion === 'gradual' ? Math.max(1, Math.round(cfg.midMs / FRAME)) : 0;
+  const T1 = cfg.wholeMs, T2 = T1 + midF * FRAME, T3 = T1 + cfg.truncMs;
+  let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, state = '', tChange = null, tTrunc = null, tOff = null, midShown = 0;
+  while (true) {
+    const t = ts - t0 + FRAME / 2, want = t < T1 ? 'whole' : t < T2 ? 'mid' : t < T3 ? 'trunc' : 'blank';
+    if (want !== state) { state = want; drawSquare(state, tr);
+      if (state === 'mid') tChange = ts - t0;
+      if (state === 'trunc') { tTrunc = ts - t0; if (tChange === null) tChange = tTrunc; }
+      if (state === 'blank') { tOff = ts - t0; hud(keysHud(null)); awaiting(['g', 's']); } }
+    if (state === 'mid') midShown++;
+    while (seen < presses.length) { const p = presses[seen++]; if (tChange === null || p.t < t0 + tChange) early++; else if (!response) response = p; }
+    if ((response && tOff !== null) || (tOff !== null && ts - t0 - tOff > cfg.timeoutMs)) break;
+    ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
+  }
+  unlisten();
+  const key = response ? response.key : null, said = key === 'g' ? 'gradual' : key === 's' ? 'sudden' : null;
+  save({ phase: tr.phase, trial: tr.trial, index: tr.index, motion: tr.motion, contour: tr.contour, shape: tr.shape, side: tr.side,
+    response: key, said, said_gradual: response ? said === 'gradual' : null, correct: response ? said === tr.motion : false,
+    rt_ms: response ? Math.round((response.t - t0 - tChange) * 10) / 10 : null, missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
+    whole_ms_actual: tChange === null ? null : Math.round(tChange * 10) / 10, mid_frames: midShown, mid_ms_actual: (tTrunc === null || tChange === null) ? null : Math.round((tTrunc - tChange) * 10) / 10,
+    change_to_off_ms_actual: (tOff === null || tChange === null) ? null : Math.round((tOff - tChange) * 10) / 10, dropped_frames: drops });
+  if (response) { hud(keysHud(key)); await sleep(150); }
+  hud('', '');
+  if (!response) await warn('Too slow');
+  await sleep(cfg.itiMs);
+}
+
+function summary() {
+  const test = data.filter(d => d.phase === 'test' && !d.missed);
+  const cell = (m, c) => { const a = test.filter(d => d.motion === m && d.contour === c); return { motion: m, contour: c, n: a.length, gradual_pct: pct(a, d => d.said_gradual) }; };
+  const cells = [cell('sudden', 'intruded'), cell('sudden', 'imposed'), cell('gradual', 'intruded'), cell('gradual', 'imposed')];
+  return { nTrials: data.filter(d => d.phase === 'test').length, cells,
+    illusion_points: (cells[0].gradual_pct === null || cells[1].gradual_pct === null) ? null : cells[0].gradual_pct - cells[1].gradual_pct,
+    missed: data.filter(d => d.phase === 'test' && d.missed).length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
+}
+async function main() {
+  let i = 0; const combos = (motion, reps) => cfg.shapes.flatMap(shape => ['imposed', 'intruded'].flatMap(contour => Array.from({ length: reps }, () => ({ motion, contour, shape, side: Math.floor(rand() * 4) }))));
+  const practice = shuffle([['gradual', 'imposed'], ['sudden', 'imposed'], ['gradual', 'intruded'], ['sudden', 'intruded'], ['gradual', 'intruded'], ['sudden', 'imposed'], ['gradual', 'imposed'], ['sudden', 'intruded']]
+    .slice(0, cfg.practice).map(([motion, contour]) => ({ motion, contour, shape: pick(cfg.shapes), side: Math.floor(rand() * 4) }))).map((t, k) => Object.assign(t, { phase: 'practice', trial: k + 1, index: ++i }));
+  const test = shuffle([...combos('sudden', cfg.repsSudden), ...combos('gradual', cfg.repsGradual)]).map((t, k) => Object.assign(t, { phase: 'test', trial: k + 1, index: ++i }));
+  const mins = Math.max(1, Math.round(((practice.length + test.length) * (cfg.wholeMs + cfg.truncMs + 900 + cfg.itiMs) / 1000 + 40) / 60));
+  await boot(`<h1>Gradual or sudden?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with the keys G and S.</p>`, 480, 400);
+  await showText(`<h1>Instructions</h1>
+    <p>A black square appears. After half a second <b>a piece of it goes missing</b> from one of its sides.</p>
+    <p>Sometimes the piece is removed <b>all at once</b>: that is a <b>sudden</b> change.</p>
+    <p>Sometimes the missing piece <b>very quickly grows into the square</b>: that is a <b>gradual</b> change. It is fast, so look closely.</p>
+    <p>When the square has gone, press:</p>
+    <p><span class="key">G</span> if the change looked <b>gradual</b>,<br><span class="key">S</span> if it looked <b>sudden</b>.</p>
+    <p>Answer with what you saw. There are no trick questions and no time pressure.</p>`);
+  session.env.key_check = await keyCheck([['g', 'G'], ['s', 'S']]);
+  if (practice.length) {
+    await showText(`<h1>Practice</h1><p>${practice.length} practice trials.</p>`, 'Start practice');
+    for (const tr of practice) await runTrial(tr, practice.length);
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials.</p>`, 'Start');
+  }
+  for (let k = 0; k < test.length; k++) {
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
+    await runTrial(test[k], test.length);
+  }
+  const s = summary(), row = c => `<tr><td>${c.motion === 'sudden' ? 'Really sudden' : 'Really gradual'}, ${c.contour === 'intruded' ? 'piece looks pushed in' : 'piece could not have been pushed in'}</td><td>${fmtPct(c.gradual_pct)}</td><td>${c.n}</td></tr>`;
+  await finish(s, `<table><tr><th>Change</th><th>You said "gradual"</th><th>Trials</th></tr>${s.cells.map(row).join('')}</table>
+    <p class="muted">On really sudden changes, people in the paper said "gradual" on 26.9% of trials when the piece looked pushed in and on 7.1% when it did not.</p>`);
+}
+start(main);
+})();
+</script>
+</body>
+</html>
