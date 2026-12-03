@@ -35,32 +35,45 @@
 (() => {
 'use strict';
 /* =====================================================================
-   BRIEF SPATIAL STROOP (which way does the arrow point?)
-   An arrow flashes in a box to the left or to the right of a central cross. The participant presses the key for the
-   direction the arrow POINTS and ignores which box it is in. When the arrow points away from its own side (an arrow
-   on the left pointing right), people are slower and make more mistakes: where a thing is interferes with what it says.
+   SPATIAL STROOP (which way does the arrow point?)
+   The default is the "Peripheral" task of the paper below, copied as closely as its text and Figure 1 allow.
+   An arrow appears in one of four white boxes at the corners of the display. The participant presses the key for the
+   direction the arrow POINTS and ignores which box it is in. When the arrow points away from its own corner, people
+   are slower and make more mistakes: where a thing is interferes with what it says.
 
    Source: Viviani, Visalli, Finos, Vallesi & Ambrosini (2024), A comparison between different variants of the spatial
-   Stroop task, Behavior Research Methods 56, 934-951.  https://doi.org/10.3758/s13428-023-02091-8   (open access;
-   their code and stimuli: https://osf.io/9hsnw). Their "Peripheral" version, run online with 72 people, 36 trials per
-   condition: d = 2.37 and every participant slower on incongruent trials.
+   Stroop task, Behavior Research Methods 56, 934-951.  https://doi.org/10.3758/s13428-023-02091-8   (open access).
+   72 people online, 36 trials per condition: d = 2.37, and every participant slower on incongruent trials.
 
-   Copied from the paper: a grey screen (128,128,128); a central cross for 500 ms with white boxes of 73 px already
-   in place; a black arrow in one of the boxes; answer within 2000 ms; 500 ms blank between trials; half the trials
-   congruent, every position and direction equally often; speed and accuracy both asked; practice with feedback.
-   The preset "four" is their layout: four boxes at the corners, arrows pointing to the corners, keys E O K D.
+   COPIED FROM THE PAPER (default, preset "paper"):
+   - an 800 x 600 display on grey (128,128,128);
+   - fixation for 500 ms: a thin black cross (30 px) inside the partial outline of a black square (94 px), with four
+     white squares (73 px) already at the corners of an imaginary 600 x 600 square;
+   - the fixation is then replaced by a black arrow inside one of the white squares, pointing up-left, up-right,
+     down-right or down-left; it stays until the answer, or 2000 ms; then a blank screen for 500 ms;
+   - keys E (up-left), O (up-right), K (down-right), D (down-left), left middle, right middle, right index, left index;
+   - 72 trials after one warm-up trial that is not analysed; half congruent; every box and every direction 18 times;
+   - order: at most three trials in a row of the same kind, and no box and no direction (so no answer) twice in a row;
+   - practice with feedback, repeating the direction and its key after an error, until 75% correct over at least
+     6 trials, or 24 trials at most; no feedback and no key reminder on the screen during the real trials;
+   - the instruction to answer as quickly and accurately as possible.
 
-   NOT from the paper:
-   - the arrow is shown for only 150 ms and then removed (theirs stayed until the answer). This is our change, made so
-     that the display cannot be studied as a still picture. showMs=0 leaves the arrow on, as in the paper.
-   - the default has two boxes (left, right), arrows pointing left or right, and the left and right arrow keys. It is
-     simpler to explain than four keys, but with two keys the box's side also matches or clashes with the hand that
-     answers, so the effect mixes two kinds of interference. The paper's own numbers are for the four-box version.
-   - 40 trials (20 per condition), 8 practice trials, the keyboard check, sizes scaled to fit a laptop window.
+   OUR READING, where the paper's text leaves a choice:
+   - the white squares are placed inside the 600 x 600 square, their outer corners on its corners (centred on its
+     corners they would be cut by the edge of a 600 px high display, and Figure 1 shows them whole);
+   - the size of the arrow (50 px) and the length of the arms of the fixation outline are not given: taken from Fig. 1.
+
+   NOT FROM THE PAPER:
+   - the display is scaled down to fit the browser window instead of being shown full screen; the keyboard check;
+     a small trial counter under the display; one task only (the paper ran six tasks in a row).
+   - presets "brief" (the arrow is removed after 150 ms) and "two" (two boxes left and right, arrow keys, 150 ms,
+     key reminder on screen: our earlier default). These are our own variants; the paper's numbers do not cover them.
    ===================================================================== */
-const TASK = { name: 'spatial-stroop', prefix: 'arrows_', folder: 'arrows', title: 'Which way does the arrow point?', BW: 760, BH: 520, page: '#808080', ink: '#111111', fb: '#000000',
-  DEFAULTS: { preset: 'short', mode: 'lr', reps: 10, practice: 8, blockSize: 0, showMs: 150, fixMs: 500, timeoutMs: 2000, itiMs: 500, box: 73, arrow: 50 },
-  PRESETS: { short: {}, four: { mode: 'four', reps: 3, practice: 12 }, paper: { mode: 'four', reps: 3, practice: 12, showMs: 0 } } };
+const TASK = { name: 'spatial-stroop', prefix: 'arrows_', folder: 'arrows', title: 'Which way does the arrow point?', BW: 800, BH: 600, page: '#808080', ink: '#111111', fb: '#000000',
+  DEFAULTS: { preset: 'paper', mode: 'four', reps: 3, practice: 24, practiceMin: 6, practicePass: 75, warmup: 1, extras: false, blockSize: 0,
+    showMs: 0, fixMs: 500, timeoutMs: 2000, itiMs: 500, box: 73, arrow: 50, outline: 94, cross: 30 },
+  PRESETS: { paper: {}, brief: { showMs: 150 }, four: { showMs: 150 },
+    two: { mode: 'lr', reps: 10, practice: 8, practiceMin: 8, warmup: 0, extras: true, showMs: 150 }, short: { mode: 'lr', reps: 10, practice: 8, practiceMin: 8, warmup: 0, extras: true, showMs: 150 } } };
 /* ===================== shared core (identical in every page built by task_builder/build.py) ===================== */
 const COMMON = { debug: false, qa: false, showSummary: false, dataUrl: '', completionUrl: '', pid: '', study: '', autoDownload: false, seed: 0 };
 const url = new URLSearchParams(location.search);
@@ -210,32 +223,38 @@ const fmtPct = x => x === null ? 'n/a' : x.toFixed(0) + '%';
 addEventListener('resize', () => { if (!listening && !window.__busy) { sizeCanvas(); wipe(); } });
 function start(main) { main().catch(err => { console.error(err); $('#card').innerHTML = `<h1>Error</h1><pre>${err && err.stack || err}</pre>`; $('#text').style.display = 'flex'; }); }
 /* ===================== end of shared core ===================== */
-const CX = BW / 2, CY = BH / 2;
+const CX = BW / 2, CY = BH / 2, FOUR = cfg.mode === 'four';
 // places and directions. angle: degrees clockwise from "pointing right"
-const LAYOUT = cfg.mode === 'four'
-  ? { places: { ul: [-220, -180], ur: [220, -180], lr: [220, 180], ll: [-220, 180] }, angle: { ul: -135, ur: -45, lr: 45, ll: 135 }, keyOf: { ul: 'e', ur: 'o', lr: 'k', ll: 'd' },
-      name: { ul: 'up and left', ur: 'up and right', lr: 'down and right', ll: 'down and left' } }
-  : { places: { left: [-250, 0], right: [250, 0] }, angle: { left: 180, right: 0 }, keyOf: { left: 'left', right: 'right' }, name: { left: 'left', right: 'right' } };
+const Q = 300 - cfg.box / 2;                  // the outer corners of the white squares lie on the corners of a 600 x 600 square
+const LAYOUT = FOUR
+  ? { places: { ul: [-Q, -Q], ur: [Q, -Q], lr: [Q, Q], ll: [-Q, Q] }, angle: { ul: -135, ur: -45, lr: 45, ll: 135 }, keyOf: { ul: 'e', ur: 'o', lr: 'k', ll: 'd' },
+      name: { ul: 'up and left', ur: 'up and right', lr: 'down and right', ll: 'down and left' }, cap: { ul: 'E', ur: 'O', lr: 'K', ll: 'D' } }
+  : { places: { left: [-250, 0], right: [250, 0] }, angle: { left: 180, right: 0 }, keyOf: { left: 'left', right: 'right' }, name: { left: 'left', right: 'right' }, cap: { left: '&larr;', right: '&rarr;' } };
 const IDS = Object.keys(LAYOUT.places), KEYS = IDS.map(k => LAYOUT.keyOf[k]);
-function drawScene(o) {                       // o: { cross, boxes, pos, dir } ; null = empty grey screen
+function drawScene(o) {                       // o: { fix, boxes, pos, dir } ; null = empty grey screen
   const c = wipe(TASK.page); if (!o) return;
   if (o.boxes) { c.fillStyle = '#ffffff'; for (const k of IDS) { const [dx, dy] = LAYOUT.places[k]; c.fillRect(CX + dx - cfg.box / 2, CY + dy - cfg.box / 2, cfg.box, cfg.box); } }
-  if (o.cross) { c.strokeStyle = '#000000'; c.lineWidth = 2; c.beginPath(); c.moveTo(CX - 15, CY); c.lineTo(CX + 15, CY); c.moveTo(CX, CY - 15); c.lineTo(CX, CY + 15); c.stroke(); }
+  if (o.fix) { const h = cfg.cross / 2, r = cfg.outline / 2, a = cfg.outline * 0.2;      // thin cross inside the corners of a square
+    c.strokeStyle = '#000000'; c.lineWidth = 2; c.lineCap = 'butt'; c.beginPath(); c.moveTo(CX - h, CY); c.lineTo(CX + h, CY); c.moveTo(CX, CY - h); c.lineTo(CX, CY + h);
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { c.moveTo(CX + sx * (r - a), CY + sy * r); c.lineTo(CX + sx * r, CY + sy * r); c.lineTo(CX + sx * r, CY + sy * (r - a)); }
+    c.stroke(); }
   if (o.pos && o.dir) { const [dx, dy] = LAYOUT.places[o.pos], L = cfg.arrow;
     c.save(); c.translate(CX + dx, CY + dy); c.rotate(LAYOUT.angle[o.dir] * Math.PI / 180); c.fillStyle = '#000000';
     c.beginPath(); c.moveTo(L / 2, 0); c.lineTo(L * 0.06, -L * 0.34); c.lineTo(L * 0.06, -L * 0.13); c.lineTo(-L / 2, -L * 0.13); c.lineTo(-L / 2, L * 0.13); c.lineTo(L * 0.06, L * 0.13); c.lineTo(L * 0.06, L * 0.34); c.closePath(); c.fill(); c.restore(); }
 }
-if (url.get('frame')) {                      // still picture: ?frame=1&pos=left&dir=right   (&mode=four&pos=ul&dir=lr) ; ?frame=fix ; ?frame=blank
+if (url.get('frame')) {                      // still picture: ?frame=1&pos=ul&dir=lr  (&mode=lr&pos=left&dir=right) ; ?frame=fix ; ?frame=blank
   sizeCanvas(); $('#hud').style.display = 'none'; const f = url.get('frame');
-  drawScene(f === 'blank' ? null : { cross: true, boxes: true, pos: f === 'fix' ? null : (url.get('pos') || IDS[0]), dir: f === 'fix' ? null : (url.get('dir') || IDS[1]) }); return;
+  drawScene(f === 'blank' ? null : f === 'fix' ? { fix: true, boxes: true } : { boxes: true, pos: url.get('pos') || IDS[0], dir: url.get('dir') || IDS[1] }); return;
 }
 
-const keysHud = pressed => cfg.mode === 'four'
+const keysHud = pressed => !cfg.extras ? '' : FOUR
   ? `Arrow points: ${keyCap('E', 'e', pressed)} up-left &nbsp; ${keyCap('O', 'o', pressed)} up-right &nbsp; ${keyCap('D', 'd', pressed)} down-left &nbsp; ${keyCap('K', 'k', pressed)} down-right`
   : `Arrow points: &nbsp; ${keyCap('&larr;', 'left', pressed)} left &nbsp;&nbsp;&nbsp; ${keyCap('&rarr;', 'right', pressed)} right`;
-let prevCongruent = null;
-async function runTrial(tr, nInPhase) {
-  holdKeys(true); hud(keysHud(null), `Trial ${tr.trial} of ${nInPhase}`); flagsReset(); listen(KEYS);
+const MAPPING = FOUR ? `<p><span class="key">E</span> up and left &nbsp;&nbsp; <span class="key">O</span> up and right<br><span class="key">D</span> down and left &nbsp;&nbsp; <span class="key">K</span> down and right</p>`
+  : `<p><span class="key">&larr;</span> the arrow points <b>left</b><br><span class="key">&rarr;</span> the arrow points <b>right</b></p>`;
+let prevCongruent = null, index = 0;
+async function runTrial(tr, label) {
+  holdKeys(true); hud(keysHud(null), label); flagsReset(); listen(KEYS);
   const showF = cfg.showMs > 0 ? Math.max(1, Math.round(cfg.showMs / FRAME)) : Infinity, T1 = cfg.fixMs;
   let ts = await nextFrame(); const t0 = ts; let last = ts, drops = 0, seen = 0, early = 0, response = null, state = '', tOn = null, tOff = null, shown = 0;
   while (true) {
@@ -243,27 +262,32 @@ async function runTrial(tr, nInPhase) {
     const want = t < T1 ? 'fix' : (shown < showF && !response ? 'arrow' : 'after');
     if (want === 'arrow') shown++;
     if (want !== state) { state = want;
-      if (state === 'fix') drawScene({ cross: true, boxes: true });
-      else if (state === 'arrow') { drawScene({ cross: true, boxes: true, pos: tr.pos, dir: tr.dir }); tOn = el; awaiting(KEYS); }
-      else { drawScene({ cross: true, boxes: true }); if (tOff === null) tOff = el; } }
+      if (state === 'fix') drawScene({ fix: true, boxes: true });
+      else if (state === 'arrow') { drawScene({ boxes: true, pos: tr.pos, dir: tr.dir }); tOn = el; awaiting(KEYS); }     // the arrow replaces the fixation
+      else { drawScene({ boxes: true }); if (tOff === null) tOff = el; } }
     while (seen < presses.length) { const p = presses[seen++]; if (tOn === null || p.t < t0 + tOn) early++; else if (!response) response = p; }
     if (response || (tOn !== null && el - tOn > cfg.timeoutMs)) break;
     ts = await nextFrame(); if (ts - last > FRAME * 1.5) drops++; last = ts;
   }
   unlisten();
+  if (tOn !== null && tOff === null) tOff = performance.now() - t0;                      // the arrow stayed until the answer (or the time limit)
   const key = response ? response.key : null, said = key ? IDS.find(k => LAYOUT.keyOf[k] === key) : null, correct = response ? said === tr.dir : false, congruent = tr.pos === tr.dir;
-  save({ phase: tr.phase, trial: tr.trial, index: tr.index, mode: cfg.mode, position: tr.pos, direction: tr.dir, congruent, prev_congruent: prevCongruent,
+  save({ phase: tr.phase, trial: tr.trial, index: ++index, mode: cfg.mode, position: tr.pos, direction: tr.dir, congruent, prev_congruent: prevCongruent,
     response: key, said, correct, rt_ms: response ? Math.round((response.t - t0 - tOn) * 10) / 10 : null, missed: !response, early_presses: early, other_keys: otherKeys, key_trusted: response ? response.trusted : null,
     fix_ms_actual: tOn === null ? null : Math.round(tOn * 10) / 10, arrow_frames: shown, arrow_ms_actual: (tOn === null || tOff === null) ? null : Math.round((tOff - tOn) * 10) / 10, dropped_frames: drops });
   prevCongruent = congruent;
-  if (response) { hud(keysHud(key)); await sleep(120); }
-  drawScene(null); hud('', '');
-  if (!response) await warn(early > 0 ? 'Too early: wait for the arrow' : 'Too slow');
-  else if (tr.phase === 'practice') await warn(correct ? 'Correct' : `Wrong: the arrow pointed ${LAYOUT.name[tr.dir]}`, correct ? 500 : 1300);
+  if (response && cfg.extras) { hud(keysHud(key)); await sleep(120); }
+  drawScene(null); if (cfg.extras) hud('', '');
+  const remind = `The arrow pointed ${LAYOUT.name[tr.dir]}: press ${FOUR ? LAYOUT.cap[tr.dir] : 'the ' + LAYOUT.name[tr.dir] + ' arrow key'}`;
+  if (tr.phase === 'practice') {            // feedback in practice only; after an error the direction and its key are repeated
+    if (!response) await warn(`${early > 0 ? 'Too early' : 'Too slow'}. ${remind}`, 1800); else await warn(correct ? 'Correct' : `Wrong. ${remind}`, correct ? 500 : 1800);
+  } else if (!response && cfg.extras) await warn(early > 0 ? 'Too early: wait for the arrow' : 'Too slow');
   await sleep(cfg.itiMs);
+  return correct;
 }
 
 const med = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+const practiceInfo = { trials: 0, correct: 0, passed: null };
 function summary() {
   const all = data.filter(d => d.phase === 'test'), ans = all.filter(d => !d.missed);
   const cell = c => { const a = all.filter(d => d.congruent === c), ok = a.filter(d => d.correct); return { n: a.length, correct_pct: pct(a, d => d.correct), mean_rt_ms: mean(ok.map(d => d.rt_ms)), median_rt_ms: med(ok.map(d => d.rt_ms)) }; };
@@ -274,43 +298,71 @@ function summary() {
     effect_median_ms: (con.median_rt_ms === null || inc.median_rt_ms === null) ? null : inc.median_rt_ms - con.median_rt_ms,
     effect_after_congruent_ms: eff(d => d.prev_congruent === true), effect_after_incongruent_ms: eff(d => d.prev_congruent === false),
     error_rt_ms: mean(ans.filter(d => !d.correct).map(d => d.rt_ms)), correct_rt_ms: mean(ans.filter(d => d.correct).map(d => d.rt_ms)),
+    practice_trials: practiceInfo.trials, practice_correct: practiceInfo.correct, practice_passed: practiceInfo.passed,
     missed: all.length - ans.length, early_presses: data.reduce((s, d) => s + d.early_presses, 0), untrustedPresses: data.filter(d => d.key_trusted === false).length };
 }
 async function main() {
-  let i = 0; const cells = () => IDS.flatMap(pos => IDS.map(dir => ({ pos, dir })));
+  const cells = () => IDS.flatMap(pos => IDS.map(dir => ({ pos, dir }))), isCon = c => c.pos === c.dir;
   // half the trials congruent: the congruent cells are repeated so that they are as many as the incongruent ones
-  const balanced = () => { const c = cells(), con = c.filter(x => x.pos === x.dir), inc = c.filter(x => x.pos !== x.dir), out = [...inc]; for (let k = 0; out.length < 2 * inc.length; k++) out.push(con[k % con.length]); return out; };
-  const practice = shuffle(Array.from({ length: Math.ceil(cfg.practice / balanced().length) }, balanced).flat()).slice(0, cfg.practice).map((t, k) => Object.assign({}, t, { phase: 'practice', trial: k + 1, index: ++i }));
-  const reps = cfg.mode === 'four' ? cfg.reps : cfg.reps;
-  const test = shuffle(Array.from({ length: reps }, balanced).flat()).map((t, k) => Object.assign({}, t, { phase: 'test', trial: k + 1, index: ++i }));
-  const mins = Math.max(1, Math.round(((practice.length + test.length) * (cfg.fixMs + 650 + cfg.itiMs) / 1000 + 45) / 60));
-  await boot(`<h1>Which way does the arrow point?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with ${cfg.mode === 'four' ? 'the keys E, O, D and K' : 'the left and right arrow keys'}.</p>`, 520, 440);
-  await showText(cfg.mode === 'four' ? `<h1>Instructions</h1>
-    <p><b>Keep your eyes on the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the four white boxes.</p>
-    <p><b>Press the key for the direction the arrow points</b>, whichever box it is in:</p>
-    <p><span class="key">E</span> up and left &nbsp;&nbsp; <span class="key">O</span> up and right<br><span class="key">D</span> down and left &nbsp;&nbsp; <span class="key">K</span> down and right</p>
-    <p>Rest two fingers of each hand on these keys. Answer as fast as you can without making mistakes.</p>` : `<h1>Instructions</h1>
-    <p><b>Keep your eyes on the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the two white boxes.</p>
-    <p><b>Press the key for the direction the arrow points:</b></p>
-    <p><span class="key">&larr;</span> the arrow points <b>left</b><br><span class="key">&rarr;</span> the arrow points <b>right</b></p>
-    <p>It does not matter which box the arrow is in. Answer as fast as you can without making mistakes.</p>`);
-  session.env.key_check = await keyCheck(cfg.mode === 'four' ? [['e', 'E'], ['o', 'O'], ['d', 'D'], ['k', 'K']] : [['left', 'left arrow'], ['right', 'right arrow']]);
+  const balanced = () => { const c = cells(), con = c.filter(isCon), inc = c.filter(x => !isCon(x)), out = [...inc]; for (let k = 0; out.length < 2 * inc.length; k++) out.push(con[k % con.length]); return out; };
+  // order as in the paper (four boxes): at most three trials of the same kind in a row; no box and no direction twice in a row.
+  // With two boxes that rule is impossible to meet, so the order is simply shuffled.
+  const ordered = list => {
+    if (!FOUR) return shuffle(list.slice());
+    for (let attempt = 0; attempt < 3000; attempt++) {
+      const left = shuffle(list.slice()), out = [];
+      while (left.length) {
+        const n = out.length, p = out[n - 1], run3 = n >= 3 && isCon(out[n - 2]) === isCon(p) && isCon(out[n - 3]) === isCon(p);
+        const ok = left.filter(c => (!p || (c.pos !== p.pos && c.dir !== p.dir)) && !(run3 && isCon(c) === isCon(p)));
+        if (!ok.length) break;
+        const c = pick(ok); left.splice(left.indexOf(c), 1); out.push(c);
+      }
+      if (!left.length) return out;
+    }
+    return shuffle(list.slice());
+  };
+  const sets = n => Array.from({ length: n }, balanced).flat();
+  const practice = cfg.practice > 0 ? ordered(sets(Math.ceil(cfg.practice / balanced().length))).slice(0, cfg.practice) : [];
+  const test = ordered(sets(cfg.reps));
+  // the warm-up trial obeys the same order rules with respect to the first real trials
+  const lead3 = test.length >= 3 && isCon(test[0]) === isCon(test[1]) && isCon(test[1]) === isCon(test[2]);
+  const warm = Array.from({ length: cfg.warmup }, () => pick(cells().filter(c => !FOUR || (c.pos !== test[0].pos && c.dir !== test[0].dir && !(lead3 && isCon(c) === isCon(test[0]))))));
+  session.env.order_rule = FOUR ? 'paper' : 'shuffled';
+  const mins = Math.max(1, Math.round(((Math.min(practice.length, 10) + warm.length + test.length) * (cfg.fixMs + 800 + cfg.itiMs) / 1000 + 60) / 60));
+  await boot(`<h1>Which way does the arrow point?</h1><p>This task takes about ${mins} minute${mins === 1 ? '' : 's'}. You will answer with ${FOUR ? 'the keys E, O, D and K' : 'the left and right arrow keys'}.</p>`, 520, 440);
+  await showText(FOUR ? `<h1>Instructions</h1>
+    <p><b>Look at the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the four white boxes.</p>
+    <p><b>Press the key for the direction the arrow points</b>, whichever box it is in:</p>${MAPPING}
+    <p>Keep the middle and index fingers of your left hand on <span class="key">E</span> and <span class="key">D</span>, and those of your right hand on <span class="key">O</span> and <span class="key">K</span>.</p>
+    <p>Answer as quickly and as accurately as you can.</p>` : `<h1>Instructions</h1>
+    <p><b>Look at the cross</b> in the centre. An arrow ${cfg.showMs > 0 ? 'flashes' : 'appears'} in one of the two white boxes.</p>
+    <p><b>Press the key for the direction the arrow points:</b></p>${MAPPING}
+    <p>It does not matter which box the arrow is in. Answer as quickly and as accurately as you can.</p>`);
+  session.env.key_check = await keyCheck(FOUR ? [['e', 'E'], ['o', 'O'], ['d', 'D'], ['k', 'K']] : [['left', 'left arrow'], ['right', 'right arrow']]);
   if (practice.length) {
-    await showText(`<h1>Practice</h1><p>${practice.length} practice trials. After each answer you are told whether it was correct.</p>`, 'Start practice');
-    for (const tr of practice) await runTrial(tr, practice.length);
-    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${test.length} trials. You will no longer be told whether you were correct.</p>`, 'Start');
+    const fixed = cfg.practiceMin >= cfg.practice;
+    await showText(`<h1>Practice</h1><p>${fixed ? practice.length + ' practice trials.' : 'A few practice trials.'} After each answer you are told whether it was correct.</p>${fixed ? '' : '<p>The practice ends once most of your answers are correct.</p>'}`, 'Start practice');
+    for (const tr of practice) {
+      const ok = await runTrial(Object.assign({}, tr, { phase: 'practice', trial: practiceInfo.trials + 1 }), fixed ? `Practice ${practiceInfo.trials + 1} of ${practice.length}` : `Practice ${practiceInfo.trials + 1}`);
+      practiceInfo.trials++; if (ok) practiceInfo.correct++;
+      if (practiceInfo.trials >= cfg.practiceMin && 100 * practiceInfo.correct / practiceInfo.trials >= cfg.practicePass) break;       // 75% correct over at least 6 trials
+    }
+    practiceInfo.passed = 100 * practiceInfo.correct / practiceInfo.trials >= cfg.practicePass;
+    session.env.practice = practiceInfo;
+    await showText(`<h1>Practice finished</h1><p>The real trials start now: ${warm.length + test.length} trials. You will no longer be told whether you were correct.</p>${MAPPING}<p>Answer as quickly and as accurately as you can.</p>`, 'Start');
   }
-  prevCongruent = null;
+  prevCongruent = null; const total = warm.length + test.length;
+  for (let k = 0; k < warm.length; k++) await runTrial(Object.assign({}, warm[k], { phase: 'warmup', trial: k + 1 }), `Trial ${k + 1} of ${total}`);      // not analysed
   for (let k = 0; k < test.length; k++) {
-    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>`);
-    await runTrial(test[k], test.length);
+    if (cfg.blockSize && k && k % cfg.blockSize === 0) await showText(`<h1>Short break</h1><p>${k} of ${test.length} trials done. Continue when you are ready.</p>${MAPPING}`);
+    await runTrial(Object.assign({}, test[k], { phase: 'test', trial: k + 1 }), `Trial ${warm.length + k + 1} of ${total}`);
   }
-  const s = summary(), ms = x => x === null ? 'n/a' : x.toFixed(0) + ' ms';
+  const s = summary(), ms = x => x === null ? 'n/a' : x.toFixed(0) + ' ms', where = FOUR ? 'corner' : 'side';
   await finish(s, `<table><tr><th>The arrow pointed</th><th>Your time (correct answers)</th><th>Correct</th><th>Trials</th></tr>
-    <tr><td>towards its own side</td><td>${ms(s.congruent.mean_rt_ms)}</td><td>${fmtPct(s.congruent.correct_pct)}</td><td>${s.congruent.n}</td></tr>
-    <tr><td>away from its own side</td><td>${ms(s.incongruent.mean_rt_ms)}</td><td>${fmtPct(s.incongruent.correct_pct)}</td><td>${s.incongruent.n}</td></tr></table>
+    <tr><td>towards its own ${where}</td><td>${ms(s.congruent.mean_rt_ms)}</td><td>${fmtPct(s.congruent.correct_pct)}</td><td>${s.congruent.n}</td></tr>
+    <tr><td>away from its own ${where}</td><td>${ms(s.incongruent.mean_rt_ms)}</td><td>${fmtPct(s.incongruent.correct_pct)}</td><td>${s.incongruent.n}</td></tr></table>
     <p>Difference: ${s.effect_ms === null ? 'n/a' : (s.effect_ms > 0 ? '+' : '') + s.effect_ms.toFixed(0) + ' ms'}.</p>
-    <p class="muted">In the published version every one of 72 people was slower when the arrow pointed away from its own side. In that version the arrow stayed on screen and there were four boxes.</p>`);
+    <p class="muted">In the published study every one of 72 people was slower when the arrow pointed away from its own corner.${cfg.preset === 'paper' ? '' : ' That study used four boxes and left the arrow on screen until the answer.'}</p>`);
 }
 start(main);
 })();
