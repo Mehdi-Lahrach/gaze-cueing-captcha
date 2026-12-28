@@ -77,9 +77,9 @@
 
 <div class="wrap">
   <header class="top">
-    <p class="label">Task library · 3 December 2026</p>
+    <p class="label">Task library · 28 December 2026</p>
     <h1>Perceptual CAPTCHA task library</h1>
-    <p class="lead">Eight browser tasks are built so far, and four more are listed as candidates (C1 to C4). Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
+    <p class="lead">Eight browser tasks are built so far, and five more are listed as candidates (C1 to C5). Each one takes a known effect from human perception and asks whether an AI agent shows it too.</p>
     <ul class="index" aria-label="Tasks">
       <li><a href="#gaze-cueing"><span class="n">1</span>Gaze cueing</a></li>
       <li><a href="#occluder-car"><span class="n">2</span>Occluder car</a></li>
@@ -93,6 +93,7 @@
       <li><a href="#history"><span class="n">C2</span>Gradual or sudden?</a></li>
       <li><a href="#motions"><span class="n">C3</span>How many dots moved?</a></li>
       <li><a href="#squares"><span class="n">C4</span>More or fewer squares?</a></li>
+      <li><a href="#frame"><span class="n">C5</span>How far apart are the dots?</a></li>
     </ul>
   </header>
 
@@ -103,7 +104,7 @@
       <li><b>Dynamic</b><span>The display moves or changes over time. A single still picture is not enough.</span></li>
       <li><b>Two conditions, clear effect</b><span>The same person does both conditions and the difference is large. Small original samples are noted, not excluded.</span></li>
       <li><b>Humans and agents differ</b><span>There is a visible difference between how people do the task and how an AI agent does it.</span></li>
-      <li><b>Short and simple</b><span>One to two minutes, answered with key presses.</span></li>
+      <li><b>Short and simple</b><span>One to two minutes, answered with key presses or the mouse.</span></li>
       <li><b>The human sign is involuntary</b><span>People show it even though the instructions ask for the opposite, so an agent has no reason to copy it.</span></li>
     </ol>
   </section>
@@ -297,7 +298,7 @@
     <div class="tasks-head">
       <h2>Candidates, not yet validated</h2>
     </div>
-    <p class="note">Four more tasks, all from the labs Brent named. They are built and they run, but they are not validated: the papers are small lab studies with no online baseline, each task has at most one human run here, and no AI agent has been tested on them yet.</p>
+    <p class="note">Five more tasks. They are built and they run, but they are not validated: each has at most one human run here. C1 to C4 come from the labs Brent named; their papers are small lab studies with no online baseline, and no AI agent has been tested on them yet. C5 comes from a wider search and its paper includes an online experiment.</p>
 
     <article class="task" id="completion">
       <figure class="monitor">
@@ -388,6 +389,29 @@
         </dl>
         <p class="note">From the Franconeri and Alvarez labs, on Brent’s list. Fifteen people, in the lab. One human run, no agent runs.</p>
         <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/squares/?showSummary=1">Try the task</a>
+      </div>
+    </article>
+
+    <article class="task" id="frame">
+      <figure class="monitor">
+        <div class="screen"><video src="clips/frame.mp4" poster="clips/frame.jpg" autoplay loop muted playsinline preload="auto" aria-label="Looping clip of the frame effect task"></video></div>
+        <figcaption>Three trials. The frame slides 117 px, then 66 px with the colours at the other ends: in both, the red and the blue dot flash at exactly the same place. In the third there is no frame and the dots really are 98 px apart. The two dots on the left move to the gap people typically set.</figcaption>
+      </figure>
+      <div class="sheet">
+        <h3><span class="n">C5</span>How far apart are the two dots?</h3>
+        <p class="what">A square frame slides left and right. Each time it stops, a dot flashes inside it: red at one end, blue at the other. You move the mouse to set the gap between two dots on the left until it matches the gap you see, then press the space bar.</p>
+        <div class="effect">
+          <span class="label">Human effect</span>
+          <span class="value">a gap of about 97% of the frame’s travel, where there is none</span>
+          <p>The two dots flash at the same place, but people see them apart by almost the distance the frame travelled: 97% of it in the paper’s online experiment (141 people) and 96% in the lab. In Mehdi’s run: 65 px on average, 75% of the travel, in the usual direction on 6 of 6 trials.</p>
+        </div>
+        <dl class="facts">
+          <dt>Sign in</dt><dd>a distance in pixels on every trial</dd>
+          <dt>Length</dt><dd>about 2 minutes (short version, 8 trials)</dd>
+          <dt>Paper</dt><dd>Özkan, Anstis, ’t Hart, Wexler and Cavanagh (2021), PNAS, online experiment. <a href="https://doi.org/10.1073/pnas.2102167118">doi.org/10.1073/pnas.2102167118</a></dd>
+        </dl>
+        <p class="note">From the wider search of 28 December, after the meeting asked for continuous measures. Answered with the mouse, so it needs a laptop or a desktop. The paper removed 100 of its 241 online participants for implausible settings. Our page leaves out the paper’s trials with a vertical offset; the <a href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/frame/?showSummary=1">paper’s 16 trials</a> take about 5 minutes. One human run.</p>
+        <a class="try" href="https://mehdi-lahrach.github.io/gaze-cueing-captcha/frame/?preset=brief&amp;showSummary=1">Try the task</a>
       </div>
     </article>
   </section>
